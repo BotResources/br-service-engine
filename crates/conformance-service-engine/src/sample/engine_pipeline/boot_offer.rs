@@ -52,11 +52,43 @@ pub async fn boot_offer_engine_leased(
     reconcile: Duration,
     lease: Duration,
 ) -> Engine<SamplePrincipal> {
-    let mut engine = Engine::boot(
+    boot_offer_engine_configured(
+        db,
+        nats,
         engine_config(channel, pod)
             .with_lock_timeout(Duration::from_millis(300))
             .with_offer_reconcile(reconcile)
             .with_lease(lease),
+    )
+    .await
+}
+
+pub async fn boot_offer_engine_beating(
+    db: &TestDb,
+    nats: Nats,
+    channel: &str,
+    pod: &str,
+    beat: Duration,
+) -> Engine<SamplePrincipal> {
+    boot_offer_engine_configured(
+        db,
+        nats,
+        engine_config(channel, pod)
+            .with_lock_timeout(Duration::from_millis(300))
+            .with_beat(beat)
+            .with_lease(beat + Duration::from_secs(15))
+            .with_schema_version_liveness(beat + Duration::from_secs(30)),
+    )
+    .await
+}
+
+async fn boot_offer_engine_configured(
+    db: &TestDb,
+    nats: Nats,
+    config: service_engine::config::EngineConfig,
+) -> Engine<SamplePrincipal> {
+    let mut engine = Engine::boot(
+        config,
         db.app_pool().clone(),
         nats,
         ReadinessHandle::ready(),

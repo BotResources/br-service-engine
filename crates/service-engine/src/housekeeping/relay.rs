@@ -34,6 +34,23 @@ struct Entry {
     reason: Option<String>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Round {
+    Beat,
+    AfterPass,
+}
+
+impl Round {
+    fn drains(self, entry: &Entry) -> bool {
+        match self {
+            Self::Beat => true,
+            Self::AfterPass => {
+                entry.discipline == Discipline::RowClaim || entry.relay.self_fenced()
+            }
+        }
+    }
+}
+
 pub struct RelayRuntime {
     pod: PodId,
     lease: Duration,
@@ -103,19 +120,19 @@ impl RelayRuntime {
     }
 
     pub async fn beat(&mut self, pg: &PgPool) -> RelayRound {
-        self.drain(pg, None).await
+        self.drain(pg, Round::Beat).await
     }
 
     pub async fn after_pass(&mut self, pg: &PgPool) -> RelayRound {
-        self.drain(pg, Some(Discipline::RowClaim)).await
+        self.drain(pg, Round::AfterPass).await
     }
 
-    async fn drain(&mut self, pg: &PgPool, only: Option<Discipline>) -> RelayRound {
+    async fn drain(&mut self, pg: &PgPool, kind: Round) -> RelayRound {
         let mut round = RelayRound::default();
         for index in 0..self.entries.len() {
             let now = Instant::now();
             let entry = &self.entries[index];
-            if only.is_some_and(|d| d != entry.discipline) || !entry.backoff.is_ready(now) {
+            if !kind.drains(entry) || !entry.backoff.is_ready(now) {
                 round.skipped += 1;
                 continue;
             }
