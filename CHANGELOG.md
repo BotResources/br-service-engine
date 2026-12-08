@@ -14,6 +14,19 @@ named `br-engine-service` (tags `chart/br-engine-service/v{version}`, sections
 `## chart br-engine-service {version}`); that name is deprecated and 2.0.0
 continues its version line.
 
+## 0.5.1 - 2026-12-08
+
+A patch of 0.5.0 (Libraries registry: library `br-service-engine`, minor 0.5, patch 0.5.1). No API change and no migration: a service bumps its pin to `tag = "br-service-engine/v0.5.1", version = "0.5.1"`.
+
+### Changed
+
+- **An offer is published right after the commit that staged its key, not at the next beat.** The drain that follows a render pass took the row-claim relays only (the outbox), so an integration event left at once while the offer value it goes with waited up to one beat (1 s by default). A consumer that received the event then waited for the value in its mirror. That drain now also takes the relays that fence themselves, which are the offers: the pod that holds the offer lease publishes the staged keys after the pass, and the other pods fail the lease claim and publish nothing, as on the beat.
+  - The beat still drains every relay and stays the catch-up: a key staged by a transaction that staged no impact (no pass follows it), a write that lost its compare-and-set, and a full batch are published at the next beat, as before.
+  - The lease, the per-transaction lease check and the compare-and-set on the observed revision are unchanged; they do not depend on how often the drain runs.
+  - The leader relays that claim one slot per beat are still drained on the beat only.
+  - Cost: a drain with nothing to publish runs three short transactions per registered offer on the leader, and one failed claim per offer on the other pods, after each pass.
+- Conformance scenario `s285`: with a 30 s beat, a row saved through a mutation is in the bucket within seconds.
+
 ## 0.5.0 - 2026-11-09
 
 The birth patch of the new line 0.5 (Libraries registry: library `br-service-engine`, minor 0.5, patch 0.5.0). A minor of 0.4.2 with one additive API: a mutation promotes a blob reference at once instead of waiting up to one reaper interval. A service that does not call it needs no source change; it bumps its pin to `tag = "br-service-engine/v0.5.0", version = "0.5.0"`. The `br-rust-common` pins are those of 0.4.2. The compatibility entry for this release is chart `br-service-engine-chart` 2.0.0 ↔ engine 0.5.0.

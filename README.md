@@ -34,7 +34,7 @@ is not a kit to import: it is this repository's own executable spec and lives he
 
 ```toml
 [dependencies]
-service-engine = { git = "https://github.com/BotResources/br-service-engine", package = "service-engine", tag = "br-service-engine/v0.5.0", version = "0.5.0" }
+service-engine = { git = "https://github.com/BotResources/br-service-engine", package = "service-engine", tag = "br-service-engine/v0.5.1", version = "0.5.1" }
 ```
 
 The `version` beside the `tag` is required: a tag-only git dependency carries a
@@ -45,10 +45,11 @@ engine release pins one exact `br-rust-common` tag per crate it uses
 
 | Engine version | Per-crate tags |
 |---|---|
+| 0.5.1 | `br-core-auth/v0.1.0`, `br-core-integration/v0.1.0`, `br-core-kernel/v0.1.0`, `br-core-scope/v0.1.0`, `br-scope-declaration-contract/v0.1.0`, `br-util-axum-readiness/v0.1.0`, `br-util-observability/v0.1.0`, `br-util-postgres/v0.1.1` |
 | 0.5.0 | `br-core-auth/v0.1.0`, `br-core-integration/v0.1.0`, `br-core-kernel/v0.1.0`, `br-core-scope/v0.1.0`, `br-scope-declaration-contract/v0.1.0`, `br-util-axum-readiness/v0.1.0`, `br-util-observability/v0.1.0`, `br-util-postgres/v0.1.1` |
 | 0.4.2 | `br-core-auth/v0.1.0`, `br-core-integration/v0.1.0`, `br-core-kernel/v0.1.0`, `br-core-scope/v0.1.0`, `br-scope-declaration-contract/v0.1.0`, `br-util-axum-readiness/v0.1.0`, `br-util-observability/v0.1.0`, `br-util-postgres/v0.1.1` |
 
-The engine API names types of these crates (`Passport`, `Actor`, `EventCoords`, `CommandCoords`, `Readiness`), so a service moves its pins together: in one change it re-pins every `br-rust-common` crate it names to the tags of this table and writes the engine pin as `br-service-engine/v{version}` (`br-service-engine/v0.5.0` for this release). A service left on `v1.3.0` or `v1.4.0` gets two copies of each type and stops compiling.
+The engine API names types of these crates (`Passport`, `Actor`, `EventCoords`, `CommandCoords`, `Readiness`), so a service moves its pins together: in one change it re-pins every `br-rust-common` crate it names to the tags of this table and writes the engine pin as `br-service-engine/v{version}` (`br-service-engine/v0.5.1` for this release). A service left on `v1.3.0` or `v1.4.0` gets two copies of each type and stops compiling.
 
 | Engine version | `br-rust-common` |
 |---|---|
@@ -320,8 +321,11 @@ lane; name the bucket with `EngineConfig::with_service`. With `register_offer`,
 a saved or deleted noun that carries an offer stages the offer's dirty key in
 the same transaction as the write (`service_engine.offer_dirty`; `cx.delete`
 stages the same key so a deleted row retracts), the pod that holds the offer's
-single leader lease — one fixed-slot row it renews on the beat, taken over by
-another pod only once it expires — drains those keys, claiming them skip-locked,
+single leader lease — one fixed-slot row it renews at each drain, taken over by
+another pod only once it expires — drains those keys right after the render pass
+that follows the commit, as the outbox is drained, and again on every beat (the
+catch-up for a key staged with no impact, a failed write or a lost signal),
+claiming them skip-locked,
 reading each key's current bucket revision, then resolving the row image in a
 short fenced transaction — the revision is observed before the image, so a write
 landing between the two bumps the revision and loses the compare-and-set rather
@@ -924,7 +928,8 @@ nothing, the erasure fact conflicts (no second `PersonErased`), and the outcome
 is the same. Other services react to `PersonErased` by erasing their own rows;
 `known_*` mirrors and shadows are left untouched and follow the producer's offer
 retract, which the slice triggers by dirtying the offers of the rows it erases
-(`cx.dirty_offer`) so the leader retracts them within a beat, ahead of the
+(`cx.dirty_offer`) so the leader retracts them after the pass that follows the
+commit, or within a beat at the latest, ahead of the
 periodic offer reconcile.
 Because it is a runtime gesture, `Engine::run` consumes the engine — capture
 `engine.eraser()` before `run` to erase while the pod is serving, exactly as
@@ -1717,7 +1722,8 @@ an explicit pair, so their row names the engine releases they shipped beside.
 
 | Chart | Engine | Note |
 |---|---|---|
-| `br-service-engine-chart` **2.0.0** | **0.5.0** | a minor of the engine (`promote_blob`); the chart is unchanged |
+| `br-service-engine-chart` **2.0.0** | **0.5.1** | a patch of the engine (offers drained after the pass); the chart is unchanged |
+| `br-service-engine-chart` 2.0.0 | 0.5.0 | a minor of the engine (`promote_blob`); the chart is unchanged |
 | `br-service-engine-chart` 2.0.0 | 0.4.2 | a patch of the engine; the chart is unchanged |
 | `br-service-engine-chart` 2.0.0 | 0.4.1 | a patch of the engine; the chart is unchanged |
 | `br-service-engine-chart` 2.0.0 | 0.4.0 | the rename and the required `port`; renders what 1.1.1 renders once `port` is set and the thin chart uses the new names |
