@@ -39,10 +39,7 @@ async fn s235_a_verified_pending_row_mints_no_download_until_it_is_promoted() {
 
     let tenant = Uuid::now_v7();
     let principal = member(&pool, Uuid::now_v7(), tenant).await;
-    let policy = BlobPolicy {
-        max_bytes: 1 << 20,
-        orphan_after: Duration::from_secs(3600),
-    };
+    let policy = BlobPolicy::new(1 << 20, Duration::from_secs(3600));
 
     let quiet = boot_blob_policy_engine(
         &db,

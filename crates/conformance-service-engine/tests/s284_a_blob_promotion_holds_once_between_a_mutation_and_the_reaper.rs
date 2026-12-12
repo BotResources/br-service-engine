@@ -76,10 +76,7 @@ async fn s284b_the_reaper_skips_a_row_a_mutation_promoted() {
         "se_s284b",
         "pod-s284b-reaper",
         rig.minio.config(&rig.bucket),
-        BlobPolicy {
-            max_bytes: 1 << 20,
-            orphan_after: Duration::from_secs(3600),
-        },
+        BlobPolicy::new(1 << 20, Duration::from_secs(3600)),
         FAST_REAPER,
         PromotePolicy::Probe,
     )

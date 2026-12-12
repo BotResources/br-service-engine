@@ -41,10 +41,7 @@ pub fn register(engine: &mut Engine<AppPrincipal>) -> Result<(), EngineError> {
     engine.register_mutation::<mutations::CancelReply, _>(mutations::cancel_reply)?;
     engine.register_mutation::<mutations::AttachReply, _>(mutations::attach_reply)?;
     if engine.blobs_configured() {
-        engine.register_blobs::<blob::Attachment>(BlobPolicy {
-            max_bytes: 50 << 20,
-            orphan_after: Duration::from_secs(24 * 60 * 60),
-        })?;
+        engine.register_blobs::<blob::Attachment>(BlobPolicy::new(50 << 20, Duration::from_secs(24 * 60 * 60)))?;
         engine.register_post_upload_policy::<blob::Attachment, _>(blob::impact_reply_on_upload)?;
         engine.require_post_upload_policy::<blob::Attachment>()?;
     }

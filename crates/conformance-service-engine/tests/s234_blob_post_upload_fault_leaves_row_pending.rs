@@ -46,10 +46,7 @@ async fn s234_a_faulting_post_upload_policy_leaves_the_row_pending_and_the_pod_r
 
     let tenant = Uuid::now_v7();
     let principal = member(&pool, Uuid::now_v7(), tenant).await;
-    let policy = BlobPolicy {
-        max_bytes: 1 << 20,
-        orphan_after: Duration::from_secs(3600),
-    };
+    let policy = BlobPolicy::new(1 << 20, Duration::from_secs(3600));
 
     let mut engine = boot_blob_fault_engine(
         &db,

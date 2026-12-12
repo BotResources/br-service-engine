@@ -56,6 +56,25 @@ pub(crate) fn mismatch(
     None
 }
 
+/// Judges the size and SHA-256 the engine read from a whole object uploaded in parts. A row
+/// uploaded in parts always carries its expectation, so a missing one fails the row.
+pub(crate) fn verify_read(
+    size: u64,
+    sha256: &Sha256Digest,
+    expected: Option<&UploadExpectation>,
+) -> Result<(), String> {
+    let Some(expected) = expected else {
+        return Err("parts_without_expectation".to_string());
+    };
+    if size != expected.size {
+        return Err("size_mismatch".to_string());
+    }
+    if *sha256 != expected.sha256 {
+        return Err("sha256_mismatch".to_string());
+    }
+    Ok(())
+}
+
 /// Moves a `pending` row to `uploaded`. Holds only for a `pending` row, which is what makes a
 /// promotion happen once between the reaper and a mutation.
 pub(crate) async fn mark_uploaded<'e>(

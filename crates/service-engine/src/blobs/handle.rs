@@ -4,7 +4,9 @@ use std::sync::Arc;
 use tokio::sync::OnceCell;
 use uuid::Uuid;
 
-use crate::blobs::store::{BlobRowOp, BlobStore, ReferenceRow};
+use crate::blobs::Sha256Digest;
+use crate::blobs::parts::{self, BlobParts, PartUpload};
+use crate::blobs::store::{BlobRowOp, BlobStore, PartsRow, ReferenceRow};
 use crate::blobs::{BlobPolicy, BlobRef, Blobs, UploadExpectation, UploadUrl};
 use crate::erase::PersonId;
 use crate::error::EngineError;
@@ -112,7 +114,7 @@ impl BlobHandle {
         let expect_ref = expect.as_ref().map(|expect| (expect.size, &expect.sha256));
         let upload_url =
             store.presign_upload(&object_key, policy.max_bytes, &content_type, expect_ref)?;
-        ops.push(BlobRowOp::Insert(ReferenceRow {
+        ops.push(BlobRowOp::Insert(Box::new(ReferenceRow {
             id,
             object_key,
             kind: kind.to_string(),
@@ -122,11 +124,69 @@ impl BlobHandle {
             owner: owner.map(|person| person.as_uuid()),
             expected_size: expect.map(|expect| expect.size as i64),
             expected_sha256: expect.map(|expect| *expect.sha256.as_bytes()),
-        }));
+            parts: None,
+        })));
         Ok(Blob {
             reference: BlobRef(id),
             upload_url,
         })
+    }
+
+    /// Opens a multipart upload in the store and stages the reference row that waits on it.
+    /// The upload is opened before the transaction commits: when it rolls back, the store's
+    /// own expiry of stale uploads frees the upload no row names.
+    pub(crate) async fn stage_parts<B: Blobs>(
+        &self,
+        ops: &mut Vec<BlobRowOp>,
+        file_name: String,
+        content_type: String,
+        owner: Option<PersonId>,
+        expect: UploadExpectation,
+        digests: Vec<Sha256Digest>,
+    ) -> Result<BlobParts, EngineError> {
+        let policy = self.policy_of::<B>()?;
+        parts::plan(B::KIND, &policy, &expect, &digests)?;
+        let kind = B::KIND;
+        let store = self.store()?;
+        let id = Uuid::now_v7();
+        let object_key = format!("{}/{}/{}", store.service(), kind, id);
+        let upload_id = store
+            .object()
+            .create_multipart(&object_key, &content_type)
+            .await?;
+        let uploads = digests
+            .iter()
+            .enumerate()
+            .map(|(index, digest)| {
+                let number = index as u64 + 1;
+                let size = parts::part_size(expect.size, policy.part_bytes, number);
+                let url = store.object().presign_part(
+                    &object_key,
+                    &upload_id,
+                    number as u16,
+                    size,
+                    digest,
+                );
+                PartUpload::new(number as u16, size, url, *digest)
+            })
+            .collect();
+        ops.push(BlobRowOp::Insert(Box::new(ReferenceRow {
+            id,
+            object_key,
+            kind: kind.to_string(),
+            service: store.service().to_string(),
+            content_type,
+            file_name,
+            owner: owner.map(|person| person.as_uuid()),
+            expected_size: Some(expect.size as i64),
+            expected_sha256: Some(*expect.sha256.as_bytes()),
+            parts: Some(PartsRow {
+                upload_id,
+                part_bytes: policy.part_bytes as i64,
+                part_sha256: parts::pack(&digests),
+            }),
+        })));
+        Ok(BlobParts::new(BlobRef(id), policy.part_bytes, uploads))
     }
 
     pub(crate) fn release(&self, ops: &mut Vec<BlobRowOp>, reference: BlobRef, at: Timestamp) {
@@ -151,10 +211,7 @@ mod tests {
         let kinds: Kinds = Arc::new(vec![(
             TypeId::of::<TinyKind>(),
             TinyKind::KIND,
-            BlobPolicy {
-                max_bytes,
-                orphan_after: Duration::from_secs(60),
-            },
+            BlobPolicy::new(max_bytes, Duration::from_secs(60)),
         )]);
         BlobHandle::new(kinds, Arc::new(OnceCell::new()))
     }

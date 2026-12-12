@@ -59,10 +59,7 @@ async fn s224_presigned_urls_carry_the_public_host_while_head_and_promotion_use_
 
     let tenant = Uuid::now_v7();
     let principal = member(&pool, Uuid::now_v7(), tenant).await;
-    let policy = BlobPolicy {
-        max_bytes: 1 << 20,
-        orphan_after: Duration::from_secs(3600),
-    };
+    let policy = BlobPolicy::new(1 << 20, Duration::from_secs(3600));
     let engine = boot_blob_engine(
         &db,
         nats.nats().await,

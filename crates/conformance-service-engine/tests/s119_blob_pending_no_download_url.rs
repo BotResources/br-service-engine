@@ -35,10 +35,7 @@ async fn s119_a_pending_blob_whose_object_never_landed_has_no_download_url() {
 
     let tenant = Uuid::now_v7();
     let principal = member(&pool, Uuid::now_v7(), tenant).await;
-    let policy = BlobPolicy {
-        max_bytes: 1 << 20,
-        orphan_after: Duration::from_secs(3600),
-    };
+    let policy = BlobPolicy::new(1 << 20, Duration::from_secs(3600));
     let engine = boot_blob_engine(
         &db,
         nats.nats().await,

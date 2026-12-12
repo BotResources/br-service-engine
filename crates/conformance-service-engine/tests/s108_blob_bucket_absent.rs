@@ -14,10 +14,7 @@ async fn s108_a_registered_blob_kind_with_an_absent_bucket_fails_boot_loud() {
     let minio = TestMinio::spawn().await;
     let bucket = format!("se-s108-absent-{}", Uuid::now_v7().simple());
 
-    let policy = BlobPolicy {
-        max_bytes: 1 << 20,
-        orphan_after: Duration::from_secs(3600),
-    };
+    let policy = BlobPolicy::new(1 << 20, Duration::from_secs(3600));
     let engine = boot_blob_engine(
         &db,
         nats.nats().await,

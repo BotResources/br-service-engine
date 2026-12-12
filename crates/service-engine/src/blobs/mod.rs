@@ -1,9 +1,12 @@
+pub(crate) mod assemble;
 mod boot;
 mod config;
 mod expect;
 mod handle;
 mod head;
 mod object;
+mod object_parts;
+mod parts;
 pub(crate) mod policy;
 mod post_policy;
 pub(crate) mod promotion;
@@ -23,6 +26,10 @@ pub use handle::Blob;
 pub(crate) use handle::BlobHandle;
 pub use head::{BlobHead, BlobState};
 pub(crate) use object::ObjectHead;
+pub use parts::{
+    BlobParts, DEFAULT_PART_BYTES, MAX_PART_BYTES, MAX_PARTS, MIN_PART_BYTES, PART_CHECKSUM_HEADER,
+    PartUpload,
+};
 pub use policy::{PostUpload, Uploaded};
 pub use promotion::BlobPromotion;
 pub use reaper::ReaperRound;
@@ -46,10 +53,34 @@ impl Disposition {
     }
 }
 
+/// What a service declares for one blob kind.
+///
+/// `part_bytes` is the size of every part but the last of an upload in parts
+/// (`Mutation::blob_parts`). S3 bounds it: at least [`MIN_PART_BYTES`], at most
+/// [`MAX_PART_BYTES`], and `max_bytes` fits in [`MAX_PARTS`] parts. A kind no one
+/// uploads in parts keeps [`DEFAULT_PART_BYTES`]. Build it with [`BlobPolicy::new`]: the
+/// struct is `#[non_exhaustive]`, so a later field is not a breaking change.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct BlobPolicy {
     pub max_bytes: u64,
     pub orphan_after: Duration,
+    pub part_bytes: u64,
+}
+
+impl BlobPolicy {
+    pub const fn new(max_bytes: u64, orphan_after: Duration) -> Self {
+        Self {
+            max_bytes,
+            orphan_after,
+            part_bytes: DEFAULT_PART_BYTES,
+        }
+    }
+
+    pub const fn with_part_bytes(mut self, part_bytes: u64) -> Self {
+        self.part_bytes = part_bytes;
+        self
+    }
 }
 
 pub trait Blobs: Send + Sync + 'static {

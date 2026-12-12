@@ -60,10 +60,7 @@ async fn s110_a_within_cap_upload_is_promoted_with_its_size_and_an_oversize_post
 
     let tenant = Uuid::now_v7();
     let principal = member(&pool, Uuid::now_v7(), tenant).await;
-    let policy = BlobPolicy {
-        max_bytes: 16,
-        orphan_after: Duration::from_millis(300),
-    };
+    let policy = BlobPolicy::new(16, Duration::from_millis(300));
     let engine = boot_blob_engine(
         &db,
         nats.nats().await,

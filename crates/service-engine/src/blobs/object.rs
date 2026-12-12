@@ -22,16 +22,16 @@ pub(crate) struct ObjectHead {
 }
 
 pub(crate) struct ObjectStore {
-    internal: Bucket,
-    public: Bucket,
-    credentials: Credentials,
-    http: reqwest::Client,
+    pub(super) internal: Bucket,
+    pub(super) public: Bucket,
+    pub(super) credentials: Credentials,
+    pub(super) http: reqwest::Client,
     public_endpoint: String,
     bucket_name: String,
     region: String,
     access_key: String,
     secret_key: String,
-    upload_ttl: Duration,
+    pub(super) upload_ttl: Duration,
     download_ttl: Duration,
 }
 

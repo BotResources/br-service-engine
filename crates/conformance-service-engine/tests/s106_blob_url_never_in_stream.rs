@@ -38,10 +38,7 @@ async fn s106_a_presigned_url_never_enters_a_view_or_an_impact_cause() {
         .await
         .expect("seed a doc that already references a blob");
 
-    let policy = BlobPolicy {
-        max_bytes: 1 << 20,
-        orphan_after: Duration::from_secs(3600),
-    };
+    let policy = BlobPolicy::new(1 << 20, Duration::from_secs(3600));
     let engine = boot_blob_engine(
         &db,
         nats.nats().await,

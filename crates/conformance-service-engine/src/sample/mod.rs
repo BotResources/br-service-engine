@@ -1,6 +1,7 @@
 pub mod assignment;
 pub mod blob;
 pub mod blob_boot;
+pub mod blob_parts;
 pub mod blob_promote;
 pub mod blob_verified;
 pub mod blob_view;
@@ -118,6 +119,7 @@ pub use blob::{
 pub use blob_boot::{
     boot_blob_fault_engine, boot_blob_policy_engine, boot_unhonoured_upload_seam_engine,
 };
+pub use blob_parts::{AttachDocInParts, attach_doc_in_parts, boot_blob_parts_engine};
 pub use blob_promote::{
     PROBE_SUBJECT_PREFIX, PromoteDoc, PromotePolicy, PromoteReference, PromotionProbed,
     boot_blob_promote_engine, probe_on_upload, promote_doc, promote_reference,

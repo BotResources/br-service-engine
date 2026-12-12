@@ -34,7 +34,7 @@ is not a kit to import: it is this repository's own executable spec and lives he
 
 ```toml
 [dependencies]
-service-engine = { git = "https://github.com/BotResources/br-service-engine", package = "service-engine", tag = "br-service-engine/v0.5.1", version = "0.5.1" }
+service-engine = { git = "https://github.com/BotResources/br-service-engine", package = "service-engine", tag = "br-service-engine/v0.6.0", version = "0.6.0" }
 ```
 
 The `version` beside the `tag` is required: a tag-only git dependency carries a
@@ -45,11 +45,12 @@ engine release pins one exact `br-rust-common` tag per crate it uses
 
 | Engine version | Per-crate tags |
 |---|---|
+| 0.6.0 | `br-core-auth/v0.1.0`, `br-core-integration/v0.1.0`, `br-core-kernel/v0.1.0`, `br-core-scope/v0.1.0`, `br-scope-declaration-contract/v0.1.0`, `br-util-axum-readiness/v0.1.0`, `br-util-observability/v0.1.0`, `br-util-postgres/v0.1.1` |
 | 0.5.1 | `br-core-auth/v0.1.0`, `br-core-integration/v0.1.0`, `br-core-kernel/v0.1.0`, `br-core-scope/v0.1.0`, `br-scope-declaration-contract/v0.1.0`, `br-util-axum-readiness/v0.1.0`, `br-util-observability/v0.1.0`, `br-util-postgres/v0.1.1` |
 | 0.5.0 | `br-core-auth/v0.1.0`, `br-core-integration/v0.1.0`, `br-core-kernel/v0.1.0`, `br-core-scope/v0.1.0`, `br-scope-declaration-contract/v0.1.0`, `br-util-axum-readiness/v0.1.0`, `br-util-observability/v0.1.0`, `br-util-postgres/v0.1.1` |
 | 0.4.2 | `br-core-auth/v0.1.0`, `br-core-integration/v0.1.0`, `br-core-kernel/v0.1.0`, `br-core-scope/v0.1.0`, `br-scope-declaration-contract/v0.1.0`, `br-util-axum-readiness/v0.1.0`, `br-util-observability/v0.1.0`, `br-util-postgres/v0.1.1` |
 
-The engine API names types of these crates (`Passport`, `Actor`, `EventCoords`, `CommandCoords`, `Readiness`), so a service moves its pins together: in one change it re-pins every `br-rust-common` crate it names to the tags of this table and writes the engine pin as `br-service-engine/v{version}` (`br-service-engine/v0.5.1` for this release). A service left on `v1.3.0` or `v1.4.0` gets two copies of each type and stops compiling.
+The engine API names types of these crates (`Passport`, `Actor`, `EventCoords`, `CommandCoords`, `Readiness`), so a service moves its pins together: in one change it re-pins every `br-rust-common` crate it names to the tags of this table and writes the engine pin as `br-service-engine/v{version}` (`br-service-engine/v0.6.0` for this release). A service left on `v1.3.0` or `v1.4.0` gets two copies of each type and stops compiling.
 
 | Engine version | `br-rust-common` |
 |---|---|
@@ -519,8 +520,32 @@ stages a **verified** upload: the POST policy then pins the exact byte count
 (`content-length-range [size, size]`) and the SHA-256 checksum
 (`x-amz-checksum-sha256`), so object storage refuses any body that is not those
 exact bytes and only the intended object can land; `expect.size > max_bytes` is
-refused at stage (`EngineError::BlobOverPolicy`) before any presign. Single-part
-only (≤ 5 GB); there is no composite/multipart checksum. `BlobConfig` may carry a
+refused at stage (`EngineError::BlobOverPolicy`) before any presign. A POST is one
+part (≤ 5 GB, and in practice the request cap of the edge in front of the store,
+100 MB behind Cloudflare). A larger verified file goes **in parts**:
+`cx.blob_parts::<Kind>(name, content_type, UploadExpectation { size, sha256 },
+part_sha256s)` (and `blob_owned_parts`) checks the declared parts against the kind's
+`BlobPolicy::part_bytes` (every part but the last is exactly that size; a wrong count
+is `EngineError::BlobPartsMismatch`, a size over `max_bytes` is `BlobOverPolicy`),
+opens a multipart upload in the store and returns a `BlobParts`: the reference and
+one `PartUpload` per part, a presigned `PUT` that signs `content-length` at the
+part's size and `x-amz-checksum-sha256` at its SHA-256, so the store refuses a part
+of other bytes. The client sets the checksum header (`PartUpload::headers`) and
+never completes the upload: the reaper and `cx.promote_blob` list the parts the store
+holds and complete it once every part has landed with its size; the reaper then
+reads the whole object back, outside any transaction, and promotes the row only when
+its size and SHA-256 match the expectation (the store keeps only a composite
+checksum of a multipart object, so the whole-file digest is computed by that read).
+Until that read has matched, the row stays `pending`, `promote_blob` answers
+`NotLanded` and `head` answers `None`, so nothing reports it verified; a mismatch
+fails the row and deletes the object; after `orphan_after` the reaper aborts an
+upload that never completed. `BlobPolicy::new(max_bytes, orphan_after)` takes the
+default part size, 16 MiB (`DEFAULT_PART_BYTES`), which fits under that edge cap;
+`with_part_bytes` sets another between 5 MiB and 5 GiB, and `register_blobs`
+refuses a part size that would need more than 10 000 parts for `max_bytes`. The
+upload is opened before the mutation commits: a mutation that then rolls back leaves
+an upload no row names, which the store's own stale-upload expiry frees (24 h by
+default on MinIO). `BlobConfig` may carry a
 `public_endpoint`: the upload POST URL and the download presign are then signed
 for that browser-facing host (SigV4 signs `Host`), while the engine's own bucket
 HEAD/DELETE stay on the internal in-cluster host. For an **unverified** kind the
@@ -1722,7 +1747,8 @@ an explicit pair, so their row names the engine releases they shipped beside.
 
 | Chart | Engine | Note |
 |---|---|---|
-| `br-service-engine-chart` **2.0.0** | **0.5.1** | a patch of the engine (offers drained after the pass); the chart is unchanged |
+| `br-service-engine-chart` **2.0.0** | **0.6.0** | a minor of the engine (blobs uploaded in parts); the chart is unchanged |
+| `br-service-engine-chart` 2.0.0 | 0.5.1 | a patch of the engine (offers drained after the pass); the chart is unchanged |
 | `br-service-engine-chart` 2.0.0 | 0.5.0 | a minor of the engine (`promote_blob`); the chart is unchanged |
 | `br-service-engine-chart` 2.0.0 | 0.4.2 | a patch of the engine; the chart is unchanged |
 | `br-service-engine-chart` 2.0.0 | 0.4.1 | a patch of the engine; the chart is unchanged |

@@ -65,10 +65,7 @@ impl Rig {
             &format!("se_{name}"),
             &format!("pod-{name}"),
             self.minio.config(&self.bucket),
-            BlobPolicy {
-                max_bytes: 1 << 20,
-                orphan_after: Duration::from_secs(3600),
-            },
+            BlobPolicy::new(1 << 20, Duration::from_secs(3600)),
             reaper_interval,
             policy,
         )
