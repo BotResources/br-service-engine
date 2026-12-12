@@ -538,14 +538,18 @@ its size and SHA-256 match the expectation (the store keeps only a composite
 checksum of a multipart object, so the whole-file digest is computed by that read).
 Until that read has matched, the row stays `pending`, `promote_blob` answers
 `NotLanded` and `head` answers `None`, so nothing reports it verified; a mismatch
-fails the row and deletes the object; after `orphan_after` the reaper aborts an
-upload that never completed. `BlobPolicy::new(max_bytes, orphan_after)` takes the
+fails the row and deletes the object, and so does a completion the store refuses
+(`completion_refused:<code>`); after `orphan_after` the reaper aborts an upload that
+never completed. A fault on one row in parts is counted in `ReaperRound.failures` and
+the sweep goes on. `BlobPolicy::new(max_bytes, orphan_after)` takes the
 default part size, 16 MiB (`DEFAULT_PART_BYTES`), which fits under that edge cap;
 `with_part_bytes` sets another between 5 MiB and 5 GiB, and `register_blobs`
 refuses a part size that would need more than 10 000 parts for `max_bytes`. The
 upload is opened before the mutation commits: a mutation that then rolls back leaves
-an upload no row names, which the store's own stale-upload expiry frees (24 h by
-default on MinIO). `BlobConfig` may carry a
+an empty upload no row names, which MinIO's stale-upload expiry frees (24 h by
+default; AWS S3 needs an `AbortIncompleteMultipartUpload` lifecycle rule). The
+store client gives up on connecting after 10 s and on a call that receives nothing
+for 60 s. `BlobConfig` may carry a
 `public_endpoint`: the upload POST URL and the download presign are then signed
 for that browser-facing host (SigV4 signs `Host`), while the engine's own bucket
 HEAD/DELETE stay on the internal in-cluster host. For an **unverified** kind the

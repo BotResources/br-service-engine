@@ -162,6 +162,23 @@ impl TestMinio {
         status.is_success()
     }
 
+    /// Whether the store still knows the multipart upload (`ListParts` answers it).
+    pub async fn upload_exists(&self, bucket: &str, object_key: &str, upload_id: &str) -> bool {
+        let s3 = self.s3_bucket(bucket);
+        let url = s3
+            .list_parts(Some(&self.credentials()), object_key, upload_id)
+            .sign(Duration::from_secs(60));
+        let response = self
+            .http
+            .get(url)
+            .send()
+            .await
+            .expect("reach minio to list the upload's parts");
+        let status = response.status();
+        let body = response.text().await.unwrap_or_default();
+        status.is_success() && !body.contains("<Code>NoSuchUpload</Code>")
+    }
+
     async fn await_ready(&mut self) -> bool {
         let deadline = Instant::now() + BOOT_TIMEOUT;
         let health = format!("{}/minio/health/ready", self.endpoint());

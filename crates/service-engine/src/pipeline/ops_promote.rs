@@ -181,7 +181,9 @@ impl Ops<'_> {
 
     /// Completes an upload in parts when every part is stored. The row stays pending until the
     /// reaper has read the whole object and found its size and SHA-256 as expected, so this
-    /// answers `NotLanded` unless a stored part cannot complete the plan.
+    /// answers `NotLanded` unless the row is settled or a stored part cannot complete the plan.
+    /// The store calls run in the mutation's transaction, bounded by the store client's timeouts;
+    /// no row lock is held across them.
     async fn complete_parts(
         &mut self,
         store: &BlobStore,
@@ -190,23 +192,37 @@ impl Ops<'_> {
         parts: &PendingParts,
     ) -> Result<BlobPromotion, EngineError> {
         if store.object().head(&object_key).await?.is_some() {
-            return Ok(BlobPromotion::NotLanded);
+            return self.settled_or_not_landed(id).await;
         }
         match advance(store.object(), &object_key, parts).await? {
             Assembly::Broken(reason) => {
-                if let Some(settled) = self.lock_pending(id).await? {
-                    return Ok(settled);
-                }
                 store
                     .object()
                     .abort_multipart(&object_key, &parts.upload_id)
                     .await?;
+                if let Some(settled) = self.lock_pending(id).await? {
+                    return Ok(settled);
+                }
                 self.fail_promotion(id, object_key, reason).await
             }
             Assembly::Waiting | Assembly::Completed | Assembly::Gone => {
-                Ok(BlobPromotion::NotLanded)
+                self.settled_or_not_landed(id).await
             }
         }
+    }
+
+    /// The row's settled answer when the reaper got there meanwhile, `NotLanded` otherwise.
+    async fn settled_or_not_landed(&mut self, id: Uuid) -> Result<BlobPromotion, EngineError> {
+        let row: Option<(String, Option<String>)> = sqlx::query_as(&format!(
+            "SELECT state, failed_reason FROM {TABLE_BLOB} WHERE id = $1"
+        ))
+        .bind(id)
+        .fetch_optional(&mut *self.conn)
+        .await?;
+        let Some((state, failed_reason)) = row else {
+            return Err(not_a_reference(id));
+        };
+        Ok(settled(id, &state, failed_reason)?.unwrap_or(BlobPromotion::NotLanded))
     }
 
     fn note_promotion_fault(&mut self, id: Uuid, error: EngineError) -> EngineError {

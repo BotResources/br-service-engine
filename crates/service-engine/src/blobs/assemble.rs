@@ -52,7 +52,8 @@ pub(crate) enum Assembly {
     Completed,
     /// The store knows no such upload (completed earlier, aborted or expired).
     Gone,
-    /// A stored part cannot complete the plan; the row fails with this reason.
+    /// The stored parts cannot complete the plan, or the store refused the completion; the row
+    /// fails with this reason.
     Broken(String),
 }
 
@@ -77,5 +78,6 @@ pub(crate) async fn advance(
     {
         Completion::Completed => Ok(Assembly::Completed),
         Completion::UnknownUpload => Ok(Assembly::Gone),
+        Completion::Refused(code) => Ok(Assembly::Broken(format!("completion_refused:{code}"))),
     }
 }

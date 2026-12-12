@@ -202,10 +202,14 @@ pub(crate) fn ready_to_complete(
     digests: &[Sha256Digest],
     stored: &[StoredPart],
 ) -> Result<Option<Vec<(StoredPart, Sha256Digest)>>, String> {
+    let by_number: std::collections::HashMap<u64, &StoredPart> = stored
+        .iter()
+        .map(|part| (u64::from(part.number), part))
+        .collect();
     let mut ready = Vec::with_capacity(digests.len());
     for (index, digest) in digests.iter().enumerate() {
         let number = index as u64 + 1;
-        let Some(part) = stored.iter().find(|part| u64::from(part.number) == number) else {
+        let Some(part) = by_number.get(&number).copied() else {
             return Ok(None);
         };
         if part.size != part_size(size, part_bytes, number) {

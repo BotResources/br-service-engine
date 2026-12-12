@@ -23,11 +23,13 @@ const CONTENT_LENGTH: &str = "content-length";
 const SIGNED_FOR: Duration = Duration::from_secs(60);
 
 /// What a completion attempt found.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Completion {
     Completed,
     /// The store no longer knows the upload: completed earlier, aborted, or expired.
     UnknownUpload,
+    /// The store refused to complete the upload with these parts, with its error code.
+    Refused(String),
 }
 
 fn fault(what: &str, error: impl std::error::Error) -> EngineError {
@@ -169,13 +171,20 @@ impl ObjectStore {
             return Ok(Completion::UnknownUpload);
         }
         // S3 may answer 200 and still report an error in the body.
-        if !status.is_success() || answer.contains("<Error>") {
+        if status.is_success() && !answer.contains("<Error>") {
+            return Ok(Completion::Completed);
+        }
+        let code = error_code(&answer);
+        if status.is_server_error() || code.is_some_and(|code| TRANSIENT.contains(&code)) {
             return Err(EngineError::Blob(format!(
                 "CompleteMultipartUpload of {object_key} answered {status}: {}",
                 excerpt(&answer)
             )));
         }
-        Ok(Completion::Completed)
+        Ok(Completion::Refused(code.map_or_else(
+            || status.as_u16().to_string(),
+            str::to_owned,
+        )))
     }
 
     /// Aborts the upload and frees its parts. An upload the store no longer knows is gone.
@@ -242,6 +251,20 @@ impl ObjectStore {
     }
 }
 
+/// The S3 error codes that say "try again later" rather than "this upload cannot complete".
+const TRANSIENT: [&str; 4] = [
+    "InternalError",
+    "ServiceUnavailable",
+    "SlowDown",
+    "RequestTimeout",
+];
+
+fn error_code(body: &str) -> Option<&str> {
+    let start = body.find("<Code>")? + "<Code>".len();
+    let end = body[start..].find("</Code>")?;
+    Some(&body[start..start + end])
+}
+
 fn excerpt(body: &str) -> String {
     body.chars().take(300).collect()
 }
@@ -250,6 +273,19 @@ fn excerpt(body: &str) -> String {
 mod tests {
     use super::*;
     use crate::blobs::BlobConfig;
+
+    #[test]
+    fn a_refusal_reads_its_s3_error_code_and_a_transient_one_is_told_apart() {
+        let body =
+            "<?xml version=\"1.0\"?><Error><Code>InvalidPart</Code><Message>m</Message></Error>";
+        assert_eq!(error_code(body), Some("InvalidPart"));
+        assert_eq!(
+            error_code("<Error><Message>no code</Message></Error>"),
+            None
+        );
+        assert!(TRANSIENT.contains(&"SlowDown"));
+        assert!(!TRANSIENT.contains(&"InvalidPart"));
+    }
 
     #[test]
     fn a_part_url_signs_the_size_and_the_checksum_of_its_part() {

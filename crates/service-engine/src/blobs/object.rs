@@ -14,6 +14,12 @@ use crate::error::EngineError;
 const CHECKSUM_MODE_HEADER: &str = "x-amz-checksum-mode";
 const CHECKSUM_MODE_ENABLED: &str = "ENABLED";
 
+/// How long the engine waits to reach the store.
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+/// How long a call to the store may go without receiving a byte. It bounds a stalled request,
+/// including the whole-object read of an upload in parts, without capping a long transfer.
+const READ_TIMEOUT: Duration = Duration::from_secs(60);
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ObjectHead {
     pub size: u64,
@@ -49,6 +55,8 @@ impl ObjectStore {
             .unwrap_or_else(|| config.endpoint.clone());
         let credentials = Credentials::new(&config.access_key, &config.secret_key);
         let http = reqwest::Client::builder()
+            .connect_timeout(CONNECT_TIMEOUT)
+            .read_timeout(READ_TIMEOUT)
             .build()
             .map_err(|error| EngineError::Blob(crate::chain::describe(&error)))?;
         Ok(Self {

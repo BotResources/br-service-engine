@@ -48,7 +48,8 @@ impl BlobReaper {
                     return Ok(());
                 }
                 Assembly::Gone => {
-                    if row.created_at < cutoff {
+                    let landed_meanwhile = store.object().head(row.object_key).await?.is_some();
+                    if row.created_at < cutoff && !landed_meanwhile {
                         self.reap_incomplete(pg, row.id, round).await?;
                     }
                     return Ok(());

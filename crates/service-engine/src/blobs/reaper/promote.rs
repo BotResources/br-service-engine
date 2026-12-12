@@ -26,7 +26,7 @@ impl BlobReaper {
         let rows = sqlx::query(&format!(
             "SELECT id, object_key, created_at, expected_size, expected_sha256, upload_id, \
                     part_bytes, part_sha256 \
-             FROM {TABLE_BLOB} WHERE kind = $1 AND state = 'pending' LIMIT $2"
+             FROM {TABLE_BLOB} WHERE kind = $1 AND state = 'pending' ORDER BY random() LIMIT $2"
         ))
         .bind(kind)
         .bind(BATCH)
@@ -42,7 +42,19 @@ impl BlobReaper {
                 row.get("expected_size"),
                 row.get("part_bytes"),
                 row.get("part_sha256"),
-            )?;
+            );
+            let parts = match parts {
+                Ok(parts) => parts,
+                Err(error) => {
+                    round.failures += 1;
+                    tracing::warn!(
+                        blob = %id,
+                        reason = %crate::chain::describe(&error),
+                        "a blob row names a multipart upload it cannot describe; it is skipped",
+                    );
+                    continue;
+                }
+            };
             if let Some(parts) = parts {
                 let pending = PendingRow {
                     id,
@@ -50,8 +62,17 @@ impl BlobReaper {
                     created_at,
                     expected,
                 };
-                self.advance_parts(pg, store, kind, cutoff, &pending, &parts, round)
-                    .await?;
+                if let Err(error) = self
+                    .advance_parts(pg, store, kind, cutoff, &pending, &parts, round)
+                    .await
+                {
+                    round.failures += 1;
+                    tracing::warn!(
+                        blob = %id,
+                        reason = %crate::chain::describe(&error),
+                        "a blob uploaded in parts could not advance; the row stays pending for the next sweep",
+                    );
+                }
                 continue;
             }
             match store.object().head(&object_key).await? {

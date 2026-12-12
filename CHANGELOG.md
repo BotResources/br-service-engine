@@ -27,22 +27,27 @@ The birth patch of the new line 0.6 (Libraries registry: library `br-service-eng
 - **The engine completes the upload.** For a pending row in parts, the reaper and `cx.promote_blob` list the parts the store holds (`ListParts`) and, once every part is there with its size, complete the upload (`CompleteMultipartUpload`, with each part's ETag and SHA-256). The client never completes it and never reads an ETag.
 - **The whole object is read back before promotion.** The store keeps only a composite checksum for a multipart object, not the SHA-256 of the file. Once the object exists, the reaper streams it (`GET`), outside any transaction, hashes it and promotes the row through the usual guarded promotion and post-upload policy only when size and SHA-256 match the expectation; it records the SHA-256 it computed. A mismatch fails the row (`size_mismatch`, `sha256_mismatch`) and deletes the object, as for a verified POST.
   - Until that read has matched, the row stays `pending`: `promote_blob` answers `NotLanded` (it completes the upload when it can, but never reads 500 MB inside a mutation), `blob_reader().head` answers `None`, and no download URL is minted. Once `uploaded`, `head` reports the recorded SHA-256, so `verified()` is `Some(true)`.
-  - A part with the wrong size, or a completion the store refuses, fails the row with its reason.
+  - A stored part of the wrong size fails the row (`part_size_mismatch`), and so does a completion the store refuses (`completion_refused:<S3 code>`, for example `InvalidPart`); the upload is aborted. A server error or a throttling answer (`InternalError`, `ServiceUnavailable`, `SlowDown`, `RequestTimeout`) leaves the row pending for the next sweep.
+  - A fault on one row in parts (the store unreachable, a row whose multipart columns cannot be read) is counted in `ReaperRound.failures` and logged with the blob id; the sweep goes on with the other rows and kinds.
+  - Before it deletes a row past `orphan_after` whose upload the store no longer knows, the reaper checks again that the object did not land meanwhile (another sweep or a mutation may have completed it).
 - **Abort.** After `orphan_after`, the reaper aborts the upload of a pending row in parts that never completed (`AbortMultipartUpload`, which frees its parts) and deletes the row (`reaped_incomplete`). Failing a row, reaping a detached one and erasing a person (`purge_person_blobs`, the purge of released references) abort the upload the row names too.
 - `BlobPolicy::part_bytes`, `BlobPolicy::new` (default part size `DEFAULT_PART_BYTES`, 16 MiB, which fits under the 100 MB request cap of Cloudflare) and `BlobPolicy::with_part_bytes`. `register_blobs` refuses a part size outside `MIN_PART_BYTES` (5 MiB) ..= `MAX_PART_BYTES` (5 GiB), and a `max_bytes` that would need more than `MAX_PARTS` (10 000) parts. With the default part size that is a `max_bytes` above about 167 GB, which no single POST could take either.
 - `ReaperRound::completed`: the multipart uploads a sweep completed.
+- The engine's object-store client gives up on connecting after 10 s and on a call that receives no byte for 60 s. Before, a stalled store could hold a reaper sweep, or a mutation calling `promote_blob`, without bound.
 - `PART_CHECKSUM_HEADER`, `DEFAULT_PART_BYTES`, `MIN_PART_BYTES`, `MAX_PART_BYTES`, `MAX_PARTS`, re-exported in `blobs`; `BlobParts` and `PartUpload` also at the crate root.
 - Engine migration `9113000026_blob_parts`: nullable `upload_id`, `part_bytes` and `part_sha256` on `service_engine.blob`. A row staged by `blob`, `blob_verified` and their owned variants leaves them null and behaves as in 0.5.1.
 - Conformance scenario `s286`: parts land, are completed, read whole and promoted once; the store refuses a part of other bytes and one without its signed checksum; a whole object whose SHA-256 differs from the expectation fails and is deleted; an upload that never completes is aborted after `orphan_after`.
 
 ### Changed
 
+- The reaper takes the pending rows of a kind in random order (`ORDER BY random()`), 256 per sweep as before. Rows in parts can stay pending for a whole `orphan_after`; a fixed order would let the same 256 hold the batch every sweep while the others waited.
 - **Breaking:** `BlobPolicy` is `#[non_exhaustive]` and gains `part_bytes`. A struct literal `BlobPolicy { max_bytes, orphan_after }` no longer compiles; write `BlobPolicy::new(max_bytes, orphan_after)`. The fields stay public to read.
 
 ### Known limits
 
-- The multipart upload is opened in the store before the mutation commits. When the mutation then rolls back, no row names the upload and the engine never aborts it; the store's own stale-upload expiry frees it (24 h by default on MinIO).
-- The whole-object read runs once per sweep for each row in parts whose object is complete, on the reaper's leader pod. A sweep that meets many large uploads at once takes as long as reading them.
+- The multipart upload is opened in the store before the mutation commits. When the mutation then rolls back, no row names the upload and the engine never aborts it. No URL of it was handed out, so it holds no part. MinIO frees it with its stale-upload expiry (24 h by default); on AWS S3 a bucket lifecycle rule (`AbortIncompleteMultipartUpload`) is needed.
+- `cx.promote_blob` on a row in parts calls the store (HEAD, `ListParts`, `CompleteMultipartUpload`) inside the mutation's transaction, holding no row lock while it does. The client timeouts bound each call; a completion of many parts on a slow store still lengthens the mutation.
+- The reaper reads the whole object of each completed row in parts once per sweep. A sweep that outlives its interval may run beside the next pod's sweep, so the same object can be read twice; the `state = 'pending'` guard still promotes it once.
 
 ## 0.5.1 - 2026-12-08
 

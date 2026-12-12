@@ -383,11 +383,21 @@ async fn s286d_an_upload_that_never_completes_is_aborted_after_orphan_after() {
             .await
             .is_success()
     );
-    fx.settle(reference, None).await;
-    let status = fx.put(first, bytes[..PART as usize].to_vec(), true).await;
+    let key = fx.object_key(reference).await;
+    let upload_id: String =
+        sqlx::query_scalar("SELECT upload_id FROM service_engine.blob WHERE id = $1")
+            .bind(reference)
+            .fetch_one(&fx.pool)
+            .await
+            .expect("read the upload id");
     assert!(
-        !status.is_success(),
-        "the aborted upload takes no more parts: {status}"
+        fx.minio.upload_exists(&fx.bucket, &key, &upload_id).await,
+        "the upload is open while its row is pending"
+    );
+    fx.settle(reference, None).await;
+    assert!(
+        !fx.minio.upload_exists(&fx.bucket, &key, &upload_id).await,
+        "the reaper aborted the upload with its row, freeing its parts"
     );
     fx.finish().await;
 }
