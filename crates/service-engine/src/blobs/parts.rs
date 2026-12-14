@@ -171,18 +171,16 @@ pub(crate) fn pack(parts: &[Sha256Digest]) -> Vec<u8> {
 }
 
 pub(crate) fn unpack(bytes: &[u8]) -> Result<Vec<Sha256Digest>, EngineError> {
-    if !bytes.len().is_multiple_of(32) {
+    let (digests, rest) = bytes.as_chunks::<32>();
+    if !rest.is_empty() {
         return Err(EngineError::Blob(
             "a recorded part_sha256 is not a whole number of 32-byte digests".into(),
         ));
     }
-    Ok(bytes
-        .chunks_exact(32)
-        .map(|chunk| {
-            let mut digest = [0u8; 32];
-            digest.copy_from_slice(chunk);
-            Sha256Digest::from_bytes(digest)
-        })
+    Ok(digests
+        .iter()
+        .copied()
+        .map(Sha256Digest::from_bytes)
         .collect())
 }
 
