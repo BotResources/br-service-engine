@@ -358,6 +358,16 @@ async fn s286c_a_whole_object_whose_sha256_differs_from_the_expectation_fails_an
     fx.settle(reference, Some("failed")).await;
     let (_, reason, _) = fx.row(reference).await.expect("the failed row stays");
     assert_eq!(reason.as_deref(), Some("sha256_mismatch"));
+    assert_eq!(
+        fx.reader.head(BlobRef(reference)).await.expect("head"),
+        None,
+        "a failed row has no object to report"
+    );
+    assert_eq!(
+        fx.reader.state(BlobRef(reference)).await.expect("state"),
+        Some(BlobState::Failed),
+        "the state tells a failed upload from one still to come"
+    );
     assert!(
         !fx.minio.object_exists(&fx.bucket, &key).await,
         "the object is deleted"

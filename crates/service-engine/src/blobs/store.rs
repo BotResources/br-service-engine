@@ -177,6 +177,19 @@ impl BlobStore {
         }
     }
 
+    pub(crate) async fn state(
+        &self,
+        pool: &PgPool,
+        reference: BlobRef,
+    ) -> Result<Option<BlobState>, EngineError> {
+        let state: Option<String> =
+            sqlx::query_scalar(&format!("SELECT state FROM {TABLE_BLOB} WHERE id = $1"))
+                .bind(reference.as_uuid())
+                .fetch_optional(pool)
+                .await?;
+        Ok(state.as_deref().map(BlobState::from_row))
+    }
+
     pub(crate) async fn head(
         &self,
         pool: &PgPool,

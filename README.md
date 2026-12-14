@@ -587,7 +587,10 @@ the orphan window. `engine.blob_reader().head(reference)` reads a live storage
 HEAD on demand: `BlobHead` takes `state` and `expected` from the row but `size`,
 `etag` and `sha256` **always** from storage, so a mutation running in the pending
 window (before the reaper sweeps) sees the storage checksum immediately, with
-`state: Pending` and `verified() == Some(true)`. A reference whose object has not
+`state: Pending` and `verified() == Some(true)`. `head` answers `None` when there
+is no object to read — not landed yet, or deleted with a `failed` row — and
+`engine.blob_reader().state(reference)` reads the row's state alone, so a caller
+can tell an upload still to come from one the engine failed. A reference whose object has not
 landed yet (`pending`) resolves to **no** download URL; a `failed` row (a verified
 upload whose landed object did not match, or one a post-upload policy refused)
 resolves to none either. A `pending` row whose object **has** landed is
