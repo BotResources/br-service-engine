@@ -41,6 +41,7 @@ The birth patch of the new line 0.6 (Libraries registry: library `br-service-eng
 ### Changed
 
 - The reaper takes the pending rows of a kind in random order (`ORDER BY random()`), 256 per sweep as before. Rows in parts can stay pending for a whole `orphan_after`; a fixed order would let the same 256 hold the batch every sweep while the others waited.
+- The lockfile moves `serde`, `serde_core` and `serde_derive` from the yanked 1.0.229 to 1.0.230, which `cargo deny` refused.
 - **Breaking:** `BlobPolicy` is `#[non_exhaustive]` and gains `part_bytes`. A struct literal `BlobPolicy { max_bytes, orphan_after }` no longer compiles; write `BlobPolicy::new(max_bytes, orphan_after)`. The fields stay public to read.
 
 ### Known limits
