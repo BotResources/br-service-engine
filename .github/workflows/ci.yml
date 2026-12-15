@@ -84,17 +84,22 @@ jobs:
       - uses: Swatinem/rust-cache@c8037a86dde8214a8310e9f54a8fc61ab362aa31 # v2
         with:
           key: removability
-      - name: build the kernel with every slice removed, then each slice removed in turn
+      # Removability is a type property: `cargo check` proves it with no code
+      # generation, no `.o` files and no incremental cache. A `cargo build` per
+      # feature set wrote each of those into target/, six times over. What
+      # `check` misses, errors raised only after monomorphization, is rare.
+      - name: check the kernel with every slice removed, then each slice removed in turn
         env:
           RUSTFLAGS: -D warnings
+          CARGO_INCREMENTAL: 0
         run: |
           set -euo pipefail
           all="board card ledger reply roster"
-          cargo build -p example-service --no-default-features --lib --locked
+          cargo check -p example-service --no-default-features --lib --locked
           for removed in $all; do
             feats=$(echo "$all" | tr ' ' '\n' | grep -v "^${removed}$" | paste -sd, -)
             echo "::group::without ${removed} (features: ${feats})"
-            cargo build -p example-service --no-default-features --features "${feats}" --lib --locked
+            cargo check -p example-service --no-default-features --features "${feats}" --lib --locked
             echo "::endgroup::"
           done
 
