@@ -3,7 +3,7 @@ use std::sync::Arc;
 use sqlx::PgPool;
 use tokio::sync::OnceCell;
 
-use crate::blobs::{BlobHead, BlobRef, BlobStore};
+use crate::blobs::{BlobHead, BlobRef, BlobState, BlobStore};
 #[cfg(feature = "test-support")]
 use crate::blobs::{Disposition, DownloadUrl};
 use crate::engine::Engine;
@@ -33,6 +33,16 @@ impl BlobReader {
     pub async fn head(&self, reference: BlobRef) -> Result<Option<BlobHead>, EngineError> {
         match self.store.get() {
             Some(store) => store.head(&self.pg, reference).await,
+            None => Ok(None),
+        }
+    }
+
+    /// The lifecycle state of a reference's row, or `None` when the engine holds no row for
+    /// it. Unlike [`Self::head`], it does not read the store: it tells a caller whose `head`
+    /// answered `None` whether the upload is still to come or was failed by the engine.
+    pub async fn state(&self, reference: BlobRef) -> Result<Option<BlobState>, EngineError> {
+        match self.store.get() {
+            Some(store) => store.state(&self.pg, reference).await,
             None => Ok(None),
         }
     }

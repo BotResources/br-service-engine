@@ -245,6 +245,18 @@ pub enum EngineError {
     },
 
     #[error(
+        "an upload in parts of blob kind {kind} declares {parts} part digests for {size} bytes, \
+         but {part_bytes}-byte parts make {expected_parts}; the parts must add up to the size"
+    )]
+    BlobPartsMismatch {
+        kind: &'static str,
+        size: u64,
+        part_bytes: u64,
+        parts: usize,
+        expected_parts: usize,
+    },
+
+    #[error(
         "blob kind {kind} sets orphan_after {orphan_after:?}, shorter than the upload TTL \
          {upload_ttl:?}; an upload that lands after an incomplete row is reaped would orphan an \
          object no sweep sees, so the kind is refused at bind"

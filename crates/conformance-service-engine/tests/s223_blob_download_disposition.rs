@@ -36,10 +36,7 @@ async fn s223_the_download_disposition_switches_between_inline_and_attachment() 
 
     let tenant = Uuid::now_v7();
     let principal = member(&pool, Uuid::now_v7(), tenant).await;
-    let policy = BlobPolicy {
-        max_bytes: 1 << 20,
-        orphan_after: Duration::from_secs(3600),
-    };
+    let policy = BlobPolicy::new(1 << 20, Duration::from_secs(3600));
     let engine = boot_blob_engine(
         &db,
         nats.nats().await,

@@ -15,10 +15,7 @@ async fn s236_a_blob_kind_whose_orphan_window_is_shorter_than_the_upload_ttl_is_
     let bucket = format!("se-s236-{}", Uuid::now_v7().simple());
     minio.create_bucket(&bucket).await;
 
-    let policy = BlobPolicy {
-        max_bytes: 1 << 20,
-        orphan_after: Duration::from_secs(60),
-    };
+    let policy = BlobPolicy::new(1 << 20, Duration::from_secs(60));
     let engine = boot_blob_engine(
         &db,
         nats.nats().await,

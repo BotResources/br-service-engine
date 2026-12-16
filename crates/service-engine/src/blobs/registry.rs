@@ -29,6 +29,7 @@ impl BlobRegistry {
 
     pub(crate) fn register<B: Blobs>(&mut self, policy: BlobPolicy) -> Result<(), EngineError> {
         validate_kind(B::KIND)?;
+        crate::blobs::parts::validate_policy(B::KIND, &policy)?;
         let type_id = TypeId::of::<B>();
         if self.kinds.iter().any(|(id, _, _)| *id == type_id) {
             return Err(EngineError::Blob(format!(

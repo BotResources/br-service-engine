@@ -113,10 +113,7 @@ async fn s221_a_post_upload_policy_runs_in_the_promotion_transaction_or_fails_th
     let pool = db.app_pool().clone();
     let http = reqwest::Client::new();
     let tenant = Uuid::now_v7();
-    let policy = BlobPolicy {
-        max_bytes: 1 << 20,
-        orphan_after: Duration::from_millis(400),
-    };
+    let policy = BlobPolicy::new(1 << 20, Duration::from_millis(400));
 
     let unhonoured = boot_unhonoured_upload_seam_engine(
         &db,

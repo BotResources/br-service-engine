@@ -17,7 +17,14 @@ pub const REASON_BLOB_BUCKET: &str = "blobs.bucket";
 pub const REASON_BLOB_UNCONFIGURED: &str = "blobs.unconfigured";
 pub const REASON_BLOB_POLICY: &str = "blobs.policy";
 
-type HeadRow = (String, String, Option<i64>, Option<Vec<u8>>);
+type HeadRow = (
+    String,
+    String,
+    Option<i64>,
+    Option<Vec<u8>>,
+    Option<String>,
+    Option<Vec<u8>>,
+);
 
 #[derive(Debug, Clone)]
 pub(crate) struct ReferenceRow {
@@ -30,10 +37,19 @@ pub(crate) struct ReferenceRow {
     pub owner: Option<Uuid>,
     pub expected_size: Option<i64>,
     pub expected_sha256: Option<[u8; 32]>,
+    pub parts: Option<PartsRow>,
+}
+
+/// The multipart upload a reference row waits on.
+#[derive(Debug, Clone)]
+pub(crate) struct PartsRow {
+    pub upload_id: String,
+    pub part_bytes: i64,
+    pub part_sha256: Vec<u8>,
 }
 
 pub(crate) enum BlobRowOp {
-    Insert(ReferenceRow),
+    Insert(Box<ReferenceRow>),
     Orphan(BlobRef, Timestamp),
 }
 
@@ -44,8 +60,8 @@ pub(crate) async fn insert_reference(
     sqlx::query(&format!(
         "INSERT INTO {TABLE_BLOB} \
            (id, object_key, kind, service, content_type, file_name, owner_id, state, \
-            expected_size, expected_sha256) \
-         VALUES ($1, $2, $3, $4, $5, $6, $7, 'pending', $8, $9)"
+            expected_size, expected_sha256, upload_id, part_bytes, part_sha256) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, 'pending', $8, $9, $10, $11, $12)"
     ))
     .bind(row.id)
     .bind(&row.object_key)
@@ -56,6 +72,9 @@ pub(crate) async fn insert_reference(
     .bind(row.owner)
     .bind(row.expected_size)
     .bind(row.expected_sha256.map(|bytes| bytes.to_vec()))
+    .bind(row.parts.as_ref().map(|parts| parts.upload_id.as_str()))
+    .bind(row.parts.as_ref().map(|parts| parts.part_bytes))
+    .bind(row.parts.as_ref().map(|parts| parts.part_sha256.as_slice()))
     .execute(conn)
     .await?;
     Ok(())
@@ -158,23 +177,54 @@ impl BlobStore {
         }
     }
 
+    pub(crate) async fn state(
+        &self,
+        pool: &PgPool,
+        reference: BlobRef,
+    ) -> Result<Option<BlobState>, EngineError> {
+        let state: Option<String> =
+            sqlx::query_scalar(&format!("SELECT state FROM {TABLE_BLOB} WHERE id = $1"))
+                .bind(reference.as_uuid())
+                .fetch_optional(pool)
+                .await?;
+        Ok(state.as_deref().map(BlobState::from_row))
+    }
+
     pub(crate) async fn head(
         &self,
         pool: &PgPool,
         reference: BlobRef,
     ) -> Result<Option<BlobHead>, EngineError> {
         let row: Option<HeadRow> = sqlx::query_as(&format!(
-            "SELECT object_key, state, expected_size, expected_sha256 \
+            "SELECT object_key, state, expected_size, expected_sha256, upload_id, sha256 \
              FROM {TABLE_BLOB} WHERE id = $1"
         ))
         .bind(reference.as_uuid())
         .fetch_optional(pool)
         .await?;
-        let Some((object_key, state, expected_size, expected_sha256)) = row else {
+        let Some((object_key, state, expected_size, expected_sha256, upload_id, recorded)) = row
+        else {
             return Ok(None);
         };
+        let in_parts = upload_id.is_some();
+        // An object uploaded in parts is not landed until the engine read it whole and found
+        // it as expected: until then there is nothing to report.
+        if in_parts && state == "pending" {
+            return Ok(None);
+        }
         let Some(object) = self.object.head(&object_key).await? else {
             return Ok(None);
+        };
+        // The store reports a composite checksum for an object uploaded in parts; the SHA-256
+        // of the whole object is the one the engine recorded when it promoted the row.
+        let sha256 = if in_parts {
+            recorded.and_then(|bytes| {
+                <[u8; 32]>::try_from(bytes)
+                    .ok()
+                    .map(Sha256Digest::from_bytes)
+            })
+        } else {
+            object.sha256
         };
         let expected = match (expected_size, expected_sha256) {
             (Some(size), Some(bytes)) => {
@@ -196,7 +246,7 @@ impl BlobStore {
             expected,
             size: object.size,
             etag: object.etag,
-            sha256: object.sha256,
+            sha256,
         }))
     }
 
@@ -206,7 +256,7 @@ impl BlobStore {
         person: PersonId,
     ) -> Result<u64, EngineError> {
         let rows = sqlx::query(&format!(
-            "SELECT id, object_key FROM {TABLE_BLOB} WHERE owner_id = $1"
+            "SELECT id, object_key, upload_id FROM {TABLE_BLOB} WHERE owner_id = $1"
         ))
         .bind(person.as_uuid())
         .fetch_all(pool)
@@ -215,6 +265,10 @@ impl BlobStore {
         for row in &rows {
             let id: Uuid = row.get("id");
             let object_key: String = row.get("object_key");
+            let upload_id: Option<String> = row.get("upload_id");
+            if let Some(upload_id) = upload_id {
+                self.object.abort_multipart(&object_key, &upload_id).await?;
+            }
             self.object.delete_object(&object_key).await?;
             sqlx::query(&format!("DELETE FROM {TABLE_BLOB} WHERE id = $1"))
                 .bind(id)
@@ -232,15 +286,18 @@ impl BlobStore {
     ) -> Result<u64, EngineError> {
         let mut purged = 0;
         for reference in references {
-            let object_key: Option<String> = sqlx::query_scalar(&format!(
-                "SELECT object_key FROM {TABLE_BLOB} WHERE id = $1"
+            let row: Option<(String, Option<String>)> = sqlx::query_as(&format!(
+                "SELECT object_key, upload_id FROM {TABLE_BLOB} WHERE id = $1"
             ))
             .bind(reference.as_uuid())
             .fetch_optional(pool)
             .await?;
-            let Some(object_key) = object_key else {
+            let Some((object_key, upload_id)) = row else {
                 continue;
             };
+            if let Some(upload_id) = upload_id {
+                self.object.abort_multipart(&object_key, &upload_id).await?;
+            }
             self.object.delete_object(&object_key).await?;
             sqlx::query(&format!("DELETE FROM {TABLE_BLOB} WHERE id = $1"))
                 .bind(reference.as_uuid())

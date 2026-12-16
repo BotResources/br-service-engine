@@ -61,10 +61,7 @@ async fn s107_the_reaper_removes_an_abandoned_upload_and_an_orphan_past_the_boun
 
     let tenant = Uuid::now_v7();
     let principal = member(&pool, Uuid::now_v7(), tenant).await;
-    let policy = BlobPolicy {
-        max_bytes: 1 << 20,
-        orphan_after: Duration::from_millis(400),
-    };
+    let policy = BlobPolicy::new(1 << 20, Duration::from_millis(400));
     let engine = boot_blob_engine(
         &db,
         nats.nats().await,

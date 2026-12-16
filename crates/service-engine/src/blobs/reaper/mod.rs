@@ -1,3 +1,4 @@
+mod parts;
 mod promote;
 
 use std::sync::Arc;
@@ -23,6 +24,7 @@ pub struct ReaperRound {
     pub skipped: bool,
     pub promoted: u64,
     pub failed: u64,
+    pub completed: u64,
     pub reaped_incomplete: u64,
     pub reaped_orphan: u64,
     pub failures: usize,

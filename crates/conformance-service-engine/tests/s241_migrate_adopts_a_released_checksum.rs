@@ -126,7 +126,7 @@ async fn s241_a_fresh_store_migrates_as_before_and_a_second_run_changes_nothing(
     let first = full_ledger(&owner).await;
     assert_eq!(
         engine_ledger(&owner).await.len(),
-        25,
+        26,
         "every engine migration is on the ledger"
     );
 

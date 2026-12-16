@@ -1,7 +1,9 @@
 use sqlx::{PgPool, Row};
 use uuid::Uuid;
 
+use super::parts::PendingRow;
 use super::{BATCH, BlobReaper, ReaperRound};
+use crate::blobs::assemble::PendingParts;
 use crate::blobs::head::{BlobHead, BlobState};
 use crate::blobs::policy::Uploaded;
 use crate::blobs::promotion::{expectation, mark_failed, mark_uploaded, mismatch};
@@ -22,8 +24,9 @@ impl BlobReaper {
         round: &mut ReaperRound,
     ) -> Result<(), EngineError> {
         let rows = sqlx::query(&format!(
-            "SELECT id, object_key, created_at, expected_size, expected_sha256 \
-             FROM {TABLE_BLOB} WHERE kind = $1 AND state = 'pending' LIMIT $2"
+            "SELECT id, object_key, created_at, expected_size, expected_sha256, upload_id, \
+                    part_bytes, part_sha256 \
+             FROM {TABLE_BLOB} WHERE kind = $1 AND state = 'pending' ORDER BY random() LIMIT $2"
         ))
         .bind(kind)
         .bind(BATCH)
@@ -34,6 +37,44 @@ impl BlobReaper {
             let object_key: String = row.get("object_key");
             let created_at: chrono::DateTime<chrono::Utc> = row.get("created_at");
             let expected = expectation_of(row)?;
+            let parts = PendingParts::from_columns(
+                row.get("upload_id"),
+                row.get("expected_size"),
+                row.get("part_bytes"),
+                row.get("part_sha256"),
+            );
+            let parts = match parts {
+                Ok(parts) => parts,
+                Err(error) => {
+                    round.failures += 1;
+                    tracing::warn!(
+                        blob = %id,
+                        reason = %crate::chain::describe(&error),
+                        "a blob row names a multipart upload it cannot describe; it is skipped",
+                    );
+                    continue;
+                }
+            };
+            if let Some(parts) = parts {
+                let pending = PendingRow {
+                    id,
+                    object_key: &object_key,
+                    created_at,
+                    expected,
+                };
+                if let Err(error) = self
+                    .advance_parts(pg, store, kind, cutoff, &pending, &parts, round)
+                    .await
+                {
+                    round.failures += 1;
+                    tracing::warn!(
+                        blob = %id,
+                        reason = %crate::chain::describe(&error),
+                        "a blob uploaded in parts could not advance; the row stays pending for the next sweep",
+                    );
+                }
+                continue;
+            }
             match store.object().head(&object_key).await? {
                 None if created_at < cutoff => {
                     let done = sqlx::query(&format!(
@@ -67,7 +108,7 @@ impl BlobReaper {
     }
 
     #[allow(clippy::too_many_arguments)]
-    async fn promote_one(
+    pub(super) async fn promote_one(
         &self,
         pg: &PgPool,
         store: &BlobStore,
@@ -114,7 +155,7 @@ impl BlobReaper {
         Ok(())
     }
 
-    async fn fail_and_delete(
+    pub(super) async fn fail_and_delete(
         &self,
         pg: &PgPool,
         store: &BlobStore,
@@ -126,6 +167,13 @@ impl BlobReaper {
         let failed = mark_failed(pg, id, &reason).await?;
         if failed == 0 {
             return Ok(());
+        }
+        if let Err(error) = discard_upload(pg, store, id, object_key).await {
+            tracing::warn!(
+                reason = %crate::chain::describe(&error),
+                "the multipart upload of a failed blob could not be aborted; reap_detached \
+                 finishes it later"
+            );
         }
         if let Err(error) = store.object().delete_object(object_key).await {
             tracing::warn!(
@@ -158,6 +206,7 @@ impl BlobReaper {
         for row in &rows {
             let id: Uuid = row.get("id");
             let object_key: String = row.get("object_key");
+            discard_upload(pg, store, id, &object_key).await?;
             store.object().delete_object(&object_key).await?;
             let done = sqlx::query(&format!(
                 "DELETE FROM {TABLE_BLOB} WHERE id = $1 AND state IN ('orphaned', 'failed')"
@@ -173,4 +222,26 @@ impl BlobReaper {
 
 fn expectation_of(row: &sqlx::postgres::PgRow) -> Result<Option<UploadExpectation>, EngineError> {
     expectation(row.get("expected_size"), row.get("expected_sha256"))
+}
+
+/// Aborts the multipart upload a row names, if any, so its parts are freed with the row.
+pub(crate) async fn discard_upload(
+    pg: &PgPool,
+    store: &BlobStore,
+    id: Uuid,
+    object_key: &str,
+) -> Result<(), EngineError> {
+    let upload_id: Option<String> =
+        sqlx::query_scalar(&format!("SELECT upload_id FROM {TABLE_BLOB} WHERE id = $1"))
+            .bind(id)
+            .fetch_optional(pg)
+            .await?
+            .flatten();
+    if let Some(upload_id) = upload_id {
+        store
+            .object()
+            .abort_multipart(object_key, &upload_id)
+            .await?;
+    }
+    Ok(())
 }

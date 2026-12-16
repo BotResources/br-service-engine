@@ -4,9 +4,10 @@ use futures_util::FutureExt as _;
 use sqlx::Connection as _;
 use uuid::Uuid;
 
+use crate::blobs::assemble::{Assembly, PendingParts, advance};
 use crate::blobs::policy::{UploadPolicy, Uploaded};
 use crate::blobs::promotion::{expectation, mark_failed, mark_uploaded, mismatch};
-use crate::blobs::{BlobHead, BlobPromotion, BlobRef, BlobRowOp, BlobState};
+use crate::blobs::{BlobHead, BlobPromotion, BlobRef, BlobRowOp, BlobState, BlobStore};
 use crate::erase::PersonId;
 use crate::error::EngineError;
 use crate::pipeline::ops::Ops;
@@ -21,6 +22,9 @@ type ReferenceRow = (
     String,
     String,
     String,
+    Option<String>,
+    Option<i64>,
+    Option<Vec<u8>>,
     Option<String>,
     Option<i64>,
     Option<Vec<u8>>,
@@ -44,13 +48,25 @@ impl Ops<'_> {
         }
         let row: Option<ReferenceRow> = sqlx::query_as(&format!(
             "SELECT kind, service, object_key, state, failed_reason, expected_size, \
-                    expected_sha256 \
+                    expected_sha256, upload_id, part_bytes, part_sha256 \
              FROM {TABLE_BLOB} WHERE id = $1"
         ))
         .bind(id)
         .fetch_optional(&mut *self.conn)
         .await?;
-        let Some((kind, service, object_key, state, failed_reason, size, sha)) = row else {
+        let Some((
+            kind,
+            service,
+            object_key,
+            state,
+            failed_reason,
+            size,
+            sha,
+            upload_id,
+            part_bytes,
+            part_sha256,
+        )) = row
+        else {
             return Err(not_a_reference(id));
         };
         let Some(kind) = handle.kind_named(&kind) else {
@@ -61,6 +77,9 @@ impl Ops<'_> {
         }
         if let Some(settled) = settled(id, &state, failed_reason)? {
             return Ok(settled);
+        }
+        if let Some(parts) = PendingParts::from_columns(upload_id, size, part_bytes, part_sha256)? {
+            return self.complete_parts(&store, id, object_key, &parts).await;
         }
         let expected = expectation(size, sha)?;
         let Some(object) = store.object().head(&object_key).await? else {
@@ -158,6 +177,52 @@ impl Ops<'_> {
                 Err(self.note_promotion_fault(id, error))
             }
         }
+    }
+
+    /// Completes an upload in parts when every part is stored. The row stays pending until the
+    /// reaper has read the whole object and found its size and SHA-256 as expected, so this
+    /// answers `NotLanded` unless the row is settled or a stored part cannot complete the plan.
+    /// The store calls run in the mutation's transaction, bounded by the store client's timeouts;
+    /// no row lock is held across them.
+    async fn complete_parts(
+        &mut self,
+        store: &BlobStore,
+        id: Uuid,
+        object_key: String,
+        parts: &PendingParts,
+    ) -> Result<BlobPromotion, EngineError> {
+        if store.object().head(&object_key).await?.is_some() {
+            return self.settled_or_not_landed(id).await;
+        }
+        match advance(store.object(), &object_key, parts).await? {
+            Assembly::Broken(reason) => {
+                store
+                    .object()
+                    .abort_multipart(&object_key, &parts.upload_id)
+                    .await?;
+                if let Some(settled) = self.lock_pending(id).await? {
+                    return Ok(settled);
+                }
+                self.fail_promotion(id, object_key, reason).await
+            }
+            Assembly::Waiting | Assembly::Completed | Assembly::Gone => {
+                self.settled_or_not_landed(id).await
+            }
+        }
+    }
+
+    /// The row's settled answer when the reaper got there meanwhile, `NotLanded` otherwise.
+    async fn settled_or_not_landed(&mut self, id: Uuid) -> Result<BlobPromotion, EngineError> {
+        let row: Option<(String, Option<String>)> = sqlx::query_as(&format!(
+            "SELECT state, failed_reason FROM {TABLE_BLOB} WHERE id = $1"
+        ))
+        .bind(id)
+        .fetch_optional(&mut *self.conn)
+        .await?;
+        let Some((state, failed_reason)) = row else {
+            return Err(not_a_reference(id));
+        };
+        Ok(settled(id, &state, failed_reason)?.unwrap_or(BlobPromotion::NotLanded))
     }
 
     fn note_promotion_fault(&mut self, id: Uuid, error: EngineError) -> EngineError {

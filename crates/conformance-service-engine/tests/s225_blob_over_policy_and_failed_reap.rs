@@ -48,10 +48,7 @@ async fn s225_an_over_policy_verified_stage_is_refused_and_a_failed_row_is_reape
 
     let tenant = Uuid::now_v7();
     let principal = member(&pool, Uuid::now_v7(), tenant).await;
-    let policy = BlobPolicy {
-        max_bytes: 64,
-        orphan_after: Duration::from_millis(400),
-    };
+    let policy = BlobPolicy::new(64, Duration::from_millis(400));
     let engine = boot_blob_engine(
         &db,
         nats.nats().await,

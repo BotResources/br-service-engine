@@ -37,10 +37,7 @@ async fn s109_the_erase_hook_purges_a_persons_blobs_from_storage_and_the_referen
     let tenant = Uuid::now_v7();
     let person = Uuid::now_v7();
     let principal = member(&pool, person, tenant).await;
-    let policy = BlobPolicy {
-        max_bytes: 1 << 20,
-        orphan_after: Duration::from_secs(3600),
-    };
+    let policy = BlobPolicy::new(1 << 20, Duration::from_secs(3600));
     let engine = boot_blob_engine(
         &db,
         nats.nats().await,

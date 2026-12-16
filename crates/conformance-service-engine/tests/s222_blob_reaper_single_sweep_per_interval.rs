@@ -37,10 +37,7 @@ async fn s222_two_pods_run_at_most_one_reaper_sweep_per_interval() {
     minio.create_bucket(&bucket).await;
     let pool = db.app_pool().clone();
 
-    let policy = BlobPolicy {
-        max_bytes: 1 << 20,
-        orphan_after: Duration::from_secs(3600),
-    };
+    let policy = BlobPolicy::new(1 << 20, Duration::from_secs(3600));
     let interval = Duration::from_millis(300);
 
     let mut engine_a = boot_blob_engine(
