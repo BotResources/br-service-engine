@@ -48,6 +48,7 @@ pub mod scopes;
 pub mod session;
 pub mod stop;
 pub mod time;
+mod transaction;
 pub mod view;
 pub mod visibility;
 pub mod wire;

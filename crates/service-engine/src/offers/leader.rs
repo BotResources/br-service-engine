@@ -27,7 +27,7 @@ impl OfferLeader {
     ) -> Result<Option<Lease>, RelayError> {
         let slot_name = SlotName::Relay(name.clone());
         let key = leader::advisory_key(&slot_name);
-        let mut tx = pg.begin().await?;
+        let mut tx = crate::transaction::begin(pg).await?;
         if !leader::try_advisory_xact_lock(&mut tx, key)
             .await
             .map_err(engine)?

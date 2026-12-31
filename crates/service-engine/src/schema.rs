@@ -58,18 +58,11 @@ pub(crate) fn migrator() -> Migrator {
     migrator
 }
 
-/// Applies the engine set. Under the migrator's own advisory lock, the stored
-/// checksum of an engine migration a released engine applied with other bytes
-/// is first adopted (see `released`); any other checksum difference still fails
-/// as sqlx's `VersionMismatch`.
 pub async fn migrate(pool: &PgPool) -> Result<(), EngineError> {
     let mut conn = pool.acquire().await?;
+    conn.close_on_drop();
     let migrated = migrate_locked(&mut conn).await;
-    if migrated.is_err() {
-        // A failed run can leave the session-level advisory lock held; closing
-        // the session releases it instead of pooling a locked connection.
-        let _ = conn.close().await;
-    }
+    let _ = conn.close().await;
     migrated
 }
 

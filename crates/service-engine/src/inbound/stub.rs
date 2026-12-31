@@ -145,7 +145,7 @@ impl StubDispatch {
     }
 
     async fn transact(&self, msg: &Incoming, verdict: StubVerdict) -> DispatchOutcome {
-        let mut tx = match self.pool.begin().await {
+        let mut tx = match crate::transaction::begin(&self.pool).await {
             Ok(tx) => tx,
             Err(error) => {
                 return DispatchOutcome::Failed(DispatchError::retry(crate::chain::describe(

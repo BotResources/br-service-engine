@@ -43,7 +43,7 @@ impl<P: Principal> Renderer<'_, P> {
             let applier = self.rls.ok_or_else(|| {
                 EngineError::Config("an RLS window has no RlsApplier".to_string())
             })?;
-            let mut tx = self.pg.begin().await?;
+            let mut tx = crate::transaction::begin(self.pg).await?;
             applier.apply(&mut tx, principal).await?;
             let facts = projector
                 .load(ErasedLoadScope::PerPrincipal {

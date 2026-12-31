@@ -16,7 +16,7 @@ pub use store::{OUTBOX_NOTIFY_CHANNEL, OUTBOX_TABLE, OutboxStore, PendingOutbox}
 use std::time::Duration;
 
 use br_core_integration::{OutboxStatus, Transition, next_after_attempt};
-use sqlx::PgPool;
+use sqlx::{PgConnection, PgPool};
 use uuid::Uuid;
 
 use crate::inbound::{DeadLetterSource, DeadLetters, StagedDeadLetter};
@@ -108,7 +108,7 @@ impl OutboxRelay {
     }
 
     async fn process_one(&self, after: Uuid, pass: &mut RelayPass) -> Result<Step, sqlx::Error> {
-        let mut tx = self.pool.begin().await?;
+        let mut tx = crate::transaction::begin(&self.pool).await?;
         let Some(record) = self.store.fetch_one_pending(&mut *tx, after).await? else {
             tx.commit().await?;
             return Ok(Step::Exhausted);
@@ -222,7 +222,7 @@ impl OutboxRelay {
 
     async fn dead_letter(
         &self,
-        tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+        conn: &mut PgConnection,
         record: &PendingOutbox,
         message_id: Uuid,
         attempts: u32,
@@ -249,7 +249,7 @@ impl OutboxRelay {
             error: detail,
             delivered: i32::try_from(attempts).unwrap_or(i32::MAX),
         };
-        dead_letters.stage(tx, &entry).await?;
+        dead_letters.stage(conn, &entry).await?;
         Ok(())
     }
 }

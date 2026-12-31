@@ -107,7 +107,7 @@ impl PgListenNotify {
     }
 
     pub async fn fire_due(&self, batch: i64) -> Result<usize, EngineError> {
-        let mut tx = self.pool.begin().await?;
+        let mut tx = crate::transaction::begin(&self.pool).await?;
         let rows = sqlx::query(&format!(
             "SELECT id, noun, key FROM {TABLE_SCHEDULED_IMPACT} \
              WHERE at <= now() ORDER BY at, id LIMIT $1 FOR UPDATE SKIP LOCKED"

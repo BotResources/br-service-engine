@@ -14,6 +14,27 @@ named `br-engine-service` (tags `chart/br-engine-service/v{version}`, sections
 `## chart br-engine-service {version}`); that name is deprecated and 2.0.0
 continues its version line.
 
+## 0.5.2 - 2026-12-31
+
+A patch of 0.5.1 (Libraries registry: library `br-service-engine`, minor 0.5, patch 0.5.2). No API change, no migration, no new environment variable: a service bumps its pin to `tag = "br-service-engine/v0.5.2", version = "0.5.2"` and changes nothing else. The `br-rust-common` pins are those of 0.5.1. The compatibility entry for this release is chart `br-service-engine-chart` 2.0.0 ↔ engine 0.5.2.
+
+Every service on 0.5.1 or earlier is touched: a client that leaves at the wrong moment is enough.
+
+### Fixed
+
+- **A request cut while its `BEGIN` is on the way no longer leaves an open transaction in the pool.** `sqlx` counts a transaction only when the answer of `BEGIN` arrives; a future dropped before that returned the connection with a transaction nobody ended. The next user inherited it: a gated read failed with `INTERNAL` (`SET TRANSACTION ISOLATION LEVEL must be called before any query`), and a statement the engine runs in autocommit answered success and was rolled back later (the schema-version heartbeat, the claim of a cron slot, so a job ran twice, and the `LISTEN` renewed after a reconnection, so windows kept old values). A statement that the service itself runs in autocommit on the pool had the same fate: it was acknowledged, then lost. An acknowledged mutation was not lost.
+  - Every transaction the engine opens on a pool now begins through one internal function. When its caller leaves, the transaction is ended as soon as the answer of `BEGIN` arrives, on any pool.
+  - The pool that `serve`, `migrate` and `connect_pool` build ends a transaction left open by any user, the service's own `pool.begin()` included, before it hands the connection out, and logs a warning. The check replaces the liveness ping `sqlx` sends at each acquire: no more round trips, and `ROLLBACK` is sent only when a transaction is open.
+  - `schema::migrate` and the outbox adoption of `migrate` close their session when they end or are cut, instead of returning it to the pool.
+
+### Changed
+
+- `connect_pool` opens its connections twice at boot: it reads the pool settings from `br-util-postgres`, closes that pool, and connects the checked one with the same settings.
+- The lowest `sqlx` version is 0.8.4 (it was 0.8); a lockfile on 0.8.4 or later does not move.
+- PostgreSQL statistics count one more committed transaction (the statement `SELECT`) at each acquire. The ping it replaces was not a statement, so this one can also appear in `pg_stat_statements` and in a log of all statements.
+- The check adds no round trip but costs slightly more than the ping it replaces: a one-statement read outside a transaction takes some tens of microseconds more on a local database (release build, measured), and at 2 to 5 ms of latency the difference is within the noise. Gated reads and mutations show no measurable difference.
+- Conformance scenarios `s286` (gated reads cut in their `BEGIN`), `s287` (mutations cut in their `BEGIN` or dropped at any await), `s288` (a service's own cut `BEGIN`, a connection left in a failed transaction), `s289` (heartbeat and cron slot), `s290` (a renewed `LISTEN`) and `s291` (idle connections the server closed are replaced: unchanged behaviour, now carried by the check).
+
 ## 0.5.1 - 2026-12-08
 
 A patch of 0.5.0 (Libraries registry: library `br-service-engine`, minor 0.5, patch 0.5.1). No API change and no migration: a service bumps its pin to `tag = "br-service-engine/v0.5.1", version = "0.5.1"`.

@@ -77,7 +77,7 @@ impl BlobReaper {
         head: &BlobHead,
         round: &mut ReaperRound,
     ) -> Result<(), EngineError> {
-        let mut tx = pg.begin().await?;
+        let mut tx = crate::transaction::begin(pg).await?;
         let promoted = mark_uploaded(&mut *tx, id, head).await?;
         let Some((file_name, content_type, owner)) = promoted else {
             let _ = tx.rollback().await;

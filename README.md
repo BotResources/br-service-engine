@@ -34,7 +34,7 @@ is not a kit to import: it is this repository's own executable spec and lives he
 
 ```toml
 [dependencies]
-service-engine = { git = "https://github.com/BotResources/br-service-engine", package = "service-engine", tag = "br-service-engine/v0.5.1", version = "0.5.1" }
+service-engine = { git = "https://github.com/BotResources/br-service-engine", package = "service-engine", tag = "br-service-engine/v0.5.2", version = "0.5.2" }
 ```
 
 The `version` beside the `tag` is required: a tag-only git dependency carries a
@@ -45,11 +45,12 @@ engine release pins one exact `br-rust-common` tag per crate it uses
 
 | Engine version | Per-crate tags |
 |---|---|
+| 0.5.2 | `br-core-auth/v0.1.0`, `br-core-integration/v0.1.0`, `br-core-kernel/v0.1.0`, `br-core-scope/v0.1.0`, `br-scope-declaration-contract/v0.1.0`, `br-util-axum-readiness/v0.1.0`, `br-util-observability/v0.1.0`, `br-util-postgres/v0.1.1` |
 | 0.5.1 | `br-core-auth/v0.1.0`, `br-core-integration/v0.1.0`, `br-core-kernel/v0.1.0`, `br-core-scope/v0.1.0`, `br-scope-declaration-contract/v0.1.0`, `br-util-axum-readiness/v0.1.0`, `br-util-observability/v0.1.0`, `br-util-postgres/v0.1.1` |
 | 0.5.0 | `br-core-auth/v0.1.0`, `br-core-integration/v0.1.0`, `br-core-kernel/v0.1.0`, `br-core-scope/v0.1.0`, `br-scope-declaration-contract/v0.1.0`, `br-util-axum-readiness/v0.1.0`, `br-util-observability/v0.1.0`, `br-util-postgres/v0.1.1` |
 | 0.4.2 | `br-core-auth/v0.1.0`, `br-core-integration/v0.1.0`, `br-core-kernel/v0.1.0`, `br-core-scope/v0.1.0`, `br-scope-declaration-contract/v0.1.0`, `br-util-axum-readiness/v0.1.0`, `br-util-observability/v0.1.0`, `br-util-postgres/v0.1.1` |
 
-The engine API names types of these crates (`Passport`, `Actor`, `EventCoords`, `CommandCoords`, `Readiness`), so a service moves its pins together: in one change it re-pins every `br-rust-common` crate it names to the tags of this table and writes the engine pin as `br-service-engine/v{version}` (`br-service-engine/v0.5.1` for this release). A service left on `v1.3.0` or `v1.4.0` gets two copies of each type and stops compiling.
+The engine API names types of these crates (`Passport`, `Actor`, `EventCoords`, `CommandCoords`, `Readiness`), so a service moves its pins together: in one change it re-pins every `br-rust-common` crate it names to the tags of this table and writes the engine pin as `br-service-engine/v{version}` (`br-service-engine/v0.5.2` for this release). A service left on `v1.3.0` or `v1.4.0` gets two copies of each type and stops compiling.
 
 | Engine version | `br-rust-common` |
 |---|---|
@@ -93,7 +94,7 @@ battery-backed.
 | `page` | the window arguments of a paged view: `WindowSize` (a GraphQL `Int` argument refused below 1 with `WINDOW_SIZE_INVALID`, and refused on decode; built in Rust with `WindowSize::new(u32) -> Result<_, WindowSizeOutOfRange>`, which refuses 0 and anything above `WindowSize::MAX`, `i32::MAX`, the largest GraphQL `Int`) and `Page<K>` (`before` cursor + size, carried in a view's `Query`; `population(keys)` for the shape: an open head without a cursor, a fixed ordered page behind one), and `KeyCeiling`, the most keys a `populate` needs to read (`window_capacity + 1` at attach, at a one-shot window fetch and at a raw one-key `fetch`, `KeyCeiling::NONE` for a repopulation after attach); a view binds `cx.limit(&page)` from `view::Populate` as its `LIMIT`: the page size under that ceiling, and a populate with no page binds `cx.limit_all()`, the ceiling itself |
 | `session` | `attach` of an `AttachRequest` (the principal and its `WindowSpec`s; `WindowSpec::view::<V>(&query, rls)` encodes a view's typed arguments): one session per subscription, its `SessionId` minted by the engine, its window what `populate` returns for the arguments, refused with `AttachError::WindowTooLarge` above `window_capacity` and never ended for its size after; the `SessionStream` delivers `Reset` / `Upsert` / `Remove` on a contiguous revision, and dropping it releases the session at the next pass |
 | `readiness` | `Readiness`/`ReadinessHandle` and the `/readyz` route, re-exported from `br-util-axum-readiness` (the engine holds no copy); the shared crate's `readiness: UP` / `readiness: DOWN` tracing wording is the one the black-box battery greps |
-| `db` | `connect_pool` + `validate_database_tls`: the engine's pooled Postgres connect, thin calls to `br-util-postgres`, secure-by-default (remote hosts need TLS; `TRUSTED_NETWORK_HOSTS` is the per-host opt-out) |
+| `db` | `connect_pool` + `validate_database_tls`: the engine's pooled Postgres connect, thin calls to `br-util-postgres`, secure-by-default (remote hosts need TLS; `TRUSTED_NETWORK_HOSTS` is the per-host opt-out); the pool ends a transaction an earlier user left open before it hands the connection out (see *A cancelled `BEGIN`*) |
 | `graphql` | async-graphql kit; `compose_service!` (one line per slice generates the merged roots + `register`, with a mandatory `prefix = <snake_ident>;` and a `slice … from <lib>::<macro>` arm that embeds a library slice at the host's prefix and principal), `RootPrefix` (validate + `owns`, declared once and gated at `assemble`/`verify`, boot errors `CompositionError::{RootPrefixInvalid, RootPrefixUndeclared, RootPrefixRedeclared, RootFieldOutsidePrefix}`), the generic `gated! { generics [P: …] ; … }` and `subscription_union! { generics [P: …] ; … }` arms so a library writes its gate and delta union once over the principal, `pastey` re-exported for library slices, `app` answering `POST /graphql` as JSON or — on `Accept: text/event-stream`, the gateway's subscription leg — as a graphql-sse stream bounded like a `/graphql/ws` session, `run_with` boot, the edge (`/livez` + `/metrics` + `/sdl` and the HTTP metrics layer beside `app`) mounted by `serve` (`with_edge_observability` is crate-private), typed `Query` context (`fetch_view::<View>(key)`, one row read through `load_visible` and projected, never the view's population; `fetch_view_window` over a typed `Query`, a window above `window_capacity` refused with `WINDOW_TOO_LARGE` as at attach; the raw projector's `fetch` / `fetch_json` decide membership from the projector's default window, read under the same admission ceiling and refused with `WINDOW_TOO_LARGE` above `window_capacity`, so a large collection is read by key through a view; `load_visible::<View>(key)`, one aggregate behind its view's `Visibility` and RLS regime; `behind::<View>(&key).read(|parent, conn| …)`, hand SQL that runs only behind a parent the principal can see, in the parent's snapshot (the one type argument is the view; the closure's types are inferred); `read_under_rls(|conn| …)`, hand SQL in a `REPEATABLE READ READ ONLY` transaction under the principal's RLS context; `GraphqlState` exposes no pool, so a resolver reads through these or a view), per-projector typed subscription union, `SliceFragment::derive` reading each capability's root fields and owned object types from its `#[Object]` impls, the composed schema parsed and gated against the fragments at boot (unclaimed root field or object type fails loud) — the subscription delta-envelope object types are derived from any union that also lists `LanesPaused`/`LanesResumed` and exempted from the gate, so two subscription slices share one delta union with no synthetic slice; async-graphql's `custom-error-conversion` on, so `?` converts an engine refusal (`Reason`, `MutationError`, `AttachError`, `WindowSizeOutOfRange`) to its coded error, and `?` on any other error type does not compile — except a bare `String` or `&'static str`, which async-graphql still converts to an error with no code, so a refusal the engine has no type for goes through `coded_error` and a fault through `or_internal`; `OrInternal::or_internal(context)` for a fault (`INTERNAL`, cause logged); `coded_error`/`forbidden` for a refusal the engine has no type for; each slice's SDL fragment is emitted as a committed `schema.graphql` |
 
 No `register_*` method or engine gesture returns `EngineError::NotYet`; every
@@ -1257,7 +1258,8 @@ A service depends on `br-rust-common` for frontier types (the Passport, the
 integration envelope and coordinates, the scope declaration and its handshake, the
 shared value types) and for the boot-time primitives it does not re-invent: the
 engine exposes `connect_pool` / `validate_database_tls` (the secure-by-default
-Postgres connect) as thin calls to `br-util-postgres`, and re-exports `Readiness` / `ReadinessHandle` / `readiness_route`
+Postgres connect) over `br-util-postgres` — `connect_pool` keeps the settings of
+its pool and adds the check of *A cancelled `BEGIN`* — and re-exports `Readiness` / `ReadinessHandle` / `readiness_route`
 from `br-util-axum-readiness` rather than carrying a copy, and `serve` reads the
 migration ledger through `br-util-postgres`.
 
@@ -1628,6 +1630,29 @@ Mirror tables follow three rules:
   avoid a re-read under contention, never to obtain serialisation the engine
   already guarantees.
 
+## A cancelled `BEGIN`
+
+`sqlx` counts a transaction only when the answer of `BEGIN` arrives. A future
+dropped before that (a client that leaves, a timeout) gives the pool a connection
+with an open transaction that `sqlx` does not know. Two mechanisms keep it from
+the next user:
+
+| Who begins | What happens |
+|---|---|
+| The engine (mutations, reactions, gated reads, renders, relays, mirrors, housekeeping), on any pool | the transaction is ended as soon as the answer of `BEGIN` arrives, before the connection returns to the pool |
+| The service, with its own `pool.begin()` on the pool `serve` or `connect_pool` built | the transaction is ended before the connection is handed to its next user, the engine's `LISTEN` included; a warning is logged |
+
+The check of the pool is one statement (`SELECT`) that replaces the liveness ping
+`sqlx` sends at each acquire, so it adds no round trip, and it sends `ROLLBACK`
+only when a transaction is open. Its limits:
+
+- Between the two users, the connection stays `idle in transaction`. After a cut
+  `BEGIN` alone it holds no lock and no snapshot.
+- `pool.try_acquire()` and `pool.try_begin()` run no check in `sqlx`: use
+  `acquire()` and `begin()`.
+- A pool the service builds itself and gives to `Engine::boot` has no such check:
+  build it with `connect_pool`.
+
 ## Deployment constraint
 
 No transaction-mode pooler in front of an engine service: the realtime
@@ -1722,7 +1747,8 @@ an explicit pair, so their row names the engine releases they shipped beside.
 
 | Chart | Engine | Note |
 |---|---|---|
-| `br-service-engine-chart` **2.0.0** | **0.5.1** | a patch of the engine (offers drained after the pass); the chart is unchanged |
+| `br-service-engine-chart` **2.0.0** | **0.5.2** | a patch of the engine (a transaction nobody ends); the chart is unchanged |
+| `br-service-engine-chart` 2.0.0 | 0.5.1 | a patch of the engine (offers drained after the pass); the chart is unchanged |
 | `br-service-engine-chart` 2.0.0 | 0.5.0 | a minor of the engine (`promote_blob`); the chart is unchanged |
 | `br-service-engine-chart` 2.0.0 | 0.4.2 | a patch of the engine; the chart is unchanged |
 | `br-service-engine-chart` 2.0.0 | 0.4.1 | a patch of the engine; the chart is unchanged |

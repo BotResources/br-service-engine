@@ -2,6 +2,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use async_graphql::{Context, MergedObject, Object, Result};
+use service_engine::config::EngineConfig;
 use service_engine::error::EngineError;
 use service_engine::graphql::SliceFragment;
 use service_engine::name::ProjectorName;
@@ -9,13 +10,15 @@ use service_engine::nats::Nats;
 use service_engine::population::Population;
 use service_engine::view::{Populate, Projector};
 use service_engine::visibility::Unrestricted;
-use service_engine::{Engine, Query, Readiness, ReadinessHandle, engine_schema};
+use service_engine::{Engine, MutationExecutor, Query, Readiness, ReadinessHandle, engine_schema};
 use uuid::Uuid;
 
 use crate::sample::assignment::{Assignment, AssignmentRow, AssignmentStore, AssignmentView};
 use crate::sample::gated::all_assignment_keys;
+use crate::sample::pipeline::{MintSecret, mint_secret};
 use crate::sample::principal::{SamplePrincipal, SamplePrincipalResolver, SampleRls};
 use crate::sample::visible::VisibleAssignments;
+use crate::sample::widget::WidgetProjector;
 
 use super::boot::{GraphqlService, base_config, free_loopback_addr, sample_prefix};
 use super::snapshot::SnapshotReads;
@@ -193,8 +196,41 @@ pub async fn boot_reads_service(
     pod: &str,
     with_rls_applier: bool,
 ) -> GraphqlService {
+    let config = base_config("se_reads", pod);
+    let boot = boot_reads_engine(db, nats, config, with_rls_applier, |_| {});
+    boot.await.0
+}
+
+pub async fn boot_reads_and_mints_service(
+    db: &crate::infra::TestDb,
+    nats: Nats,
+    pod: &str,
+    beat: Duration,
+) -> (GraphqlService, MutationExecutor<SamplePrincipal>) {
+    let config = base_config("se_reads", pod)
+        .with_beat(beat)
+        .with_lease(beat * 3)
+        .with_schema_version_liveness(beat * 3);
+    boot_reads_engine(db, nats, config, true, |engine| {
+        engine
+            .register_projector(WidgetProjector)
+            .expect("register the widget projector, which auto-binds the widget noun");
+        engine
+            .register_mutation::<MintSecret, _>(mint_secret)
+            .expect("register the mint mutation");
+    })
+    .await
+}
+
+async fn boot_reads_engine(
+    db: &crate::infra::TestDb,
+    nats: Nats,
+    config: EngineConfig,
+    with_rls_applier: bool,
+    register: impl FnOnce(&mut Engine<SamplePrincipal>),
+) -> (GraphqlService, MutationExecutor<SamplePrincipal>) {
     let addr = free_loopback_addr().await;
-    let config = base_config("se_reads", pod).with_http_addr(addr);
+    let config = config.with_http_addr(addr);
     let mut engine = Engine::<SamplePrincipal>::boot(
         config,
         db.app_pool().clone(),
@@ -211,6 +247,7 @@ pub async fn boot_reads_service(
             .register_rls(SampleRls)
             .expect("register the RLS applier the RLS reads run under");
     }
+    register(&mut engine);
     engine
         .declare_root_prefix(sample_prefix())
         .expect("declare the sample root prefix");
@@ -218,6 +255,7 @@ pub async fn boot_reads_service(
         .register_schema_slice(reads_slice())
         .expect("the reads slice owns its root fields and type");
 
+    let executor = engine.mutation_executor();
     let readiness = engine.readiness();
     let engine_stop = engine.shutdown_handle();
     let state = Arc::new(engine.graphql_state());
@@ -239,9 +277,10 @@ pub async fn boot_reads_service(
         );
         tokio::time::sleep(Duration::from_millis(25)).await;
     }
-    GraphqlService {
+    let service = GraphqlService {
         base_url: format!("http://{addr}"),
         engine_stop,
         handle,
-    }
+    };
+    (service, executor)
 }

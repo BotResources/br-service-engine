@@ -2,7 +2,6 @@ use std::panic::AssertUnwindSafe;
 use std::sync::Arc;
 
 use futures_util::future::FutureExt as _;
-use sqlx::{Postgres, Transaction};
 
 use crate::accumulator::AccumulatorRuntime;
 use crate::blobs::policy::Uploaded;
@@ -15,6 +14,7 @@ use crate::pipeline::staged::{RefusalOrigin, Staged};
 use crate::pipeline::tx::flush_and_commit;
 use crate::pipeline::{Policies, PostSave, Refused};
 use crate::time;
+use crate::transaction::Transaction;
 use crate::transport::ImpactTransport;
 
 pub(crate) enum PromotionOutcome {
@@ -90,7 +90,7 @@ impl PolicyRunner {
 
     pub(crate) async fn run_after_promotion(
         &self,
-        mut tx: Transaction<'static, Postgres>,
+        mut tx: Transaction,
         uploaded: Uploaded<'_>,
     ) -> Result<PromotionOutcome, EngineError> {
         let Some(policy) = self.policies.upload.get(uploaded.kind) else {

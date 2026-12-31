@@ -143,6 +143,11 @@ impl TestDb {
         &self.app
     }
 
+    pub async fn serving_from(mut self, app: PgPool) -> Self {
+        std::mem::replace(&mut self.app, app).close().await;
+        self
+    }
+
     pub fn database(&self) -> &str {
         &self.database
     }

@@ -1,7 +1,8 @@
-use sqlx::postgres::PgPool;
+use sqlx::postgres::{PgPool, PgPoolOptions};
 
 use crate::engine::boot::pg_error;
 use crate::error::EngineError;
+use crate::transaction::{Found, end_left_open};
 
 pub const TRUSTED_NETWORK_HOSTS: &str = br_util_postgres::env::TRUSTED_NETWORK_HOSTS;
 
@@ -10,9 +11,36 @@ pub fn validate_database_tls(url: &str) -> Result<(), EngineError> {
 }
 
 pub async fn connect_pool(database_url: &str) -> Result<PgPool, EngineError> {
-    br_util_postgres::init_pool(database_url)
+    let plain = br_util_postgres::init_pool(database_url)
         .await
-        .map_err(pg_error)
+        .map_err(pg_error)?;
+    let options = healing_pool(plain.options().clone());
+    let target = plain.connect_options().as_ref().clone();
+    plain.close().await;
+    options.connect_with(target).await.map_err(EngineError::Db)
+}
+
+pub(crate) fn healing_pool(options: PgPoolOptions) -> PgPoolOptions {
+    options
+        .test_before_acquire(false)
+        .before_acquire(|connection, _| {
+            Box::pin(async move {
+                match end_left_open(connection).await {
+                    Ok(Found::Idle) => Ok(true),
+                    Ok(Found::LeftOpen) => {
+                        tracing::warn!(
+                            "a pooled connection still held a transaction that nobody ended; it \
+                             is rolled back before the connection is used again"
+                        );
+                        Ok(true)
+                    }
+                    Err(error) => {
+                        tracing::info!(%error, "an idle pooled connection is lost; it is replaced");
+                        Ok(false)
+                    }
+                }
+            })
+        })
 }
 
 #[cfg(test)]

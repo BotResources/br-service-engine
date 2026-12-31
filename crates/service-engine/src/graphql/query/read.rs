@@ -1,12 +1,13 @@
 use async_graphql::Error;
 use futures_util::future::BoxFuture;
-use sqlx::{PgConnection, Postgres, Transaction};
+use sqlx::PgConnection;
 
 use crate::error::EngineError;
 use crate::graphql::error::{OrInternal, internal_fault};
 use crate::graphql::query::Query;
 use crate::persistence::{Persistence, PersistenceExt};
 use crate::principal::Principal;
+use crate::transaction::{self, Transaction};
 use crate::view::{Projector, ViewKey};
 
 type Row<V> = <<V as Projector>::Store as Persistence>::Aggregate;
@@ -51,7 +52,7 @@ impl<'a, P: Principal> Query<'a, P> {
         finish(tx, outcome).await
     }
 
-    async fn begin_read(&self, under_rls: bool) -> Result<Transaction<'static, Postgres>, Error> {
+    async fn begin_read(&self, under_rls: bool) -> Result<Transaction, Error> {
         let applier = if under_rls {
             Some(self.state.runtime().registry().rls().ok_or_else(|| {
                 internal_fault("a read under RLS was asked for but no RlsApplier is registered")
@@ -59,10 +60,7 @@ impl<'a, P: Principal> Query<'a, P> {
         } else {
             None
         };
-        let mut tx = self
-            .state
-            .pg()
-            .begin()
+        let mut tx = transaction::begin(self.state.pg())
             .await
             .or_internal("begin a gated read")?;
         sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
@@ -103,10 +101,7 @@ impl<P: Principal, V: Projector<Principal = P>> Behind<'_, '_, P, V> {
     }
 }
 
-async fn finish<T>(
-    tx: Transaction<'static, Postgres>,
-    outcome: Result<T, EngineError>,
-) -> Result<T, Error> {
+async fn finish<T>(tx: Transaction, outcome: Result<T, EngineError>) -> Result<T, Error> {
     let rolled_back = tx.rollback().await;
     let value = outcome.or_internal("a gated read")?;
     rolled_back.or_internal("roll back a gated read")?;

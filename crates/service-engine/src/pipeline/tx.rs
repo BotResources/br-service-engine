@@ -4,6 +4,7 @@ use sqlx::PgConnection;
 
 use crate::error::EngineError;
 use crate::pipeline::staged::Staged;
+use crate::transaction::{self, Transaction};
 use crate::transport::ImpactTransport;
 
 async fn set_lock_timeout(
@@ -20,8 +21,8 @@ async fn set_lock_timeout(
 pub(crate) async fn begin_scoped(
     pool: &sqlx::PgPool,
     lock_timeout: Duration,
-) -> Result<sqlx::Transaction<'static, sqlx::Postgres>, sqlx::Error> {
-    let mut tx = pool.begin().await?;
+) -> Result<Transaction, sqlx::Error> {
+    let mut tx = transaction::begin(pool).await?;
     if let Err(error) = set_lock_timeout(&mut tx, lock_timeout).await {
         let _ = tx.rollback().await;
         return Err(error);
@@ -30,7 +31,7 @@ pub(crate) async fn begin_scoped(
 }
 
 pub(crate) async fn flush_and_commit(
-    mut tx: sqlx::Transaction<'static, sqlx::Postgres>,
+    mut tx: Transaction,
     staged: &Staged,
     transport: &dyn ImpactTransport,
 ) -> Result<(), EngineError> {
