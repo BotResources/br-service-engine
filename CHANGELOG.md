@@ -33,7 +33,7 @@ Every service on 0.5.1 or earlier is touched: a client that leaves at the wrong 
 - The lowest `sqlx` version is 0.8.4 (it was 0.8); a lockfile on 0.8.4 or later does not move.
 - PostgreSQL statistics count one more committed transaction (the statement `SELECT`) at each acquire.
 - The check adds no round trip but costs slightly more than the ping it replaces: a one-statement read outside a transaction is about 1 % slower at a few milliseconds of latency. Gated reads and mutations show no measurable difference.
-- Conformance scenarios `s286` (gated reads cut in their `BEGIN`), `s287` (mutations cut in their `BEGIN` or dropped at any await), `s288` (a service's own cut `BEGIN`, a connection left in a failed transaction), `s289` (heartbeat and cron slot) `s290` (a renewed `LISTEN`) and `s291` (idle connections the server closed are replaced: unchanged behaviour, now carried by the check).
+- Conformance scenarios `s286` (gated reads cut in their `BEGIN`), `s287` (mutations cut in their `BEGIN` or dropped at any await), `s288` (a service's own cut `BEGIN`, a connection left in a failed transaction), `s289` (heartbeat and cron slot), `s290` (a renewed `LISTEN`) and `s291` (idle connections the server closed are replaced: unchanged behaviour, now carried by the check).
 
 ## 0.5.1 - 2026-12-08
 
