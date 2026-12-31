@@ -17,7 +17,7 @@ pub(crate) async fn claim_schema_version(
     pod: &str,
     liveness: Duration,
 ) -> Result<(), EngineError> {
-    let mut tx = pool.begin().await?;
+    let mut tx = crate::transaction::begin(pool).await?;
     sqlx::query("SELECT pg_advisory_xact_lock($1)")
         .bind(SCHEMA_VERSION_LOCK)
         .execute(&mut *tx)

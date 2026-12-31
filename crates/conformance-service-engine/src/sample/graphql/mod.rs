@@ -25,7 +25,9 @@ pub use negative::{
     boot_without_prefix,
 };
 pub use passport::{TENANT_CLAIM, passport_for};
-pub use reads::{ReadsQueryRoot, RlsOnlyAssignments, boot_reads_service};
+pub use reads::{
+    ReadsQueryRoot, RlsOnlyAssignments, boot_reads_and_mints_service, boot_reads_service,
+};
 pub use rls::{RlsAssignmentProjector, RlsQueryRoot};
 pub use roots::{
     AssignmentQueries, EngineDelta, MutationRoot, QueryRoot, SubscriptionRoot, WidgetQueries,

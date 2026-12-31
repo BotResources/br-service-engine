@@ -101,7 +101,7 @@ impl DirectPipeline {
 
     async fn replay_confirmation(
         &self,
-        mut tx: sqlx::Transaction<'static, sqlx::Postgres>,
+        mut tx: crate::transaction::Transaction,
         msg: &Incoming,
     ) -> DispatchOutcome {
         let stored = match stored_confirmations(&mut tx, msg.message_id, &msg.reaction).await {

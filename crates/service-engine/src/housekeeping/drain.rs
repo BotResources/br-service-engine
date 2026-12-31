@@ -32,7 +32,7 @@ pub(crate) async fn drain_one(
         }
         return hosted.await.map(Some);
     }
-    let mut tx = pg.begin().await?;
+    let mut tx = crate::transaction::begin(pg).await?;
     if discipline == Discipline::Leader {
         let name = relay.name();
         let slot_name = SlotName::Relay(name.clone());

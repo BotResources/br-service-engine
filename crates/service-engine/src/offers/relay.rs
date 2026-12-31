@@ -173,7 +173,7 @@ impl<O: Offer> OfferRelay<O> {
         RelayError,
     > {
         let markers = {
-            let mut tx = pg.begin().await?;
+            let mut tx = crate::transaction::begin(pg).await?;
             if !self.leader.still_leader(&mut tx, lease).await? {
                 let _ = tx.rollback().await;
                 return Ok(Vec::new());
@@ -204,7 +204,7 @@ impl<O: Offer> OfferRelay<O> {
         #[cfg(feature = "test-support")]
         crate::offers::pause::wait(crate::offers::pause::Point::Resolve).await;
 
-        let mut tx = pg.begin().await?;
+        let mut tx = crate::transaction::begin(pg).await?;
         if !self.leader.still_leader(&mut tx, lease).await? {
             let _ = tx.rollback().await;
             return Ok(Vec::new());
@@ -225,7 +225,7 @@ impl<O: Offer> OfferRelay<O> {
         lease: &mut Lease,
         applied: Vec<Marker>,
     ) -> Result<(), RelayError> {
-        let mut tx = pg.begin().await?;
+        let mut tx = crate::transaction::begin(pg).await?;
         if !self.leader.still_leader(&mut tx, lease).await? {
             let _ = tx.rollback().await;
             return Ok(());

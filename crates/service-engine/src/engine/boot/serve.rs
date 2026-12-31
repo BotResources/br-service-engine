@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use async_graphql::{ObjectType, SubscriptionType};
 use br_util_observability::{init_logging, init_metrics};
-use br_util_postgres::{init_pool, migrations_status};
+use br_util_postgres::migrations_status;
 use sqlx::PgPool;
 use sqlx::migrate::Migrator;
 
@@ -44,7 +44,7 @@ where
     let http_addr = config.http_addr;
     let prepare = async {
         let readiness = ReadinessHandle::not_ready("booting");
-        let pool = init_pool(&app_database_url()?).await.map_err(pg_error)?;
+        let pool = crate::db::connect_pool(&app_database_url()?).await?;
         if let Err(error) = ensure_migrated(&pool, &libraries, &service_migrator).await {
             if matches!(error, EngineError::MigrationsPending { .. }) {
                 readiness.set_not_ready(REASON_MIGRATIONS_PENDING);

@@ -31,7 +31,7 @@ impl DeadLetters {
         error: &str,
     ) -> Result<(), sqlx::Error> {
         let entry = published_value_entry(owner, key, error);
-        let mut tx = self.pool.begin().await?;
+        let mut tx = crate::transaction::begin(&self.pool).await?;
         let staged = self.stage(&mut tx, &entry).await?;
         tx.commit().await?;
         crate::observe::record_impacts_committed(usize::from(staged));
@@ -64,7 +64,7 @@ impl DeadLetters {
             error,
             delivered: msg.delivered as i32,
         };
-        let mut tx = self.pool.begin().await?;
+        let mut tx = crate::transaction::begin(&self.pool).await?;
         let staged = self.stage(&mut tx, &entry).await?;
         tx.commit().await?;
         crate::observe::record_impacts_committed(usize::from(staged));
@@ -91,7 +91,7 @@ impl DeadLetters {
             error,
             delivered: 1,
         };
-        let mut tx = self.pool.begin().await?;
+        let mut tx = crate::transaction::begin(&self.pool).await?;
         let staged = self.stage(&mut tx, &entry).await?;
         tx.commit().await?;
         crate::observe::record_impacts_committed(usize::from(staged));
@@ -120,7 +120,7 @@ impl DeadLetters {
             error,
             delivered: 1,
         };
-        let mut tx = self.pool.begin().await?;
+        let mut tx = crate::transaction::begin(&self.pool).await?;
         let staged = self.stage(&mut tx, &entry).await?;
         tx.commit().await?;
         crate::observe::record_impacts_committed(usize::from(staged));
@@ -149,7 +149,7 @@ impl DeadLetters {
             error,
             delivered: 1,
         };
-        let mut tx = self.pool.begin().await?;
+        let mut tx = crate::transaction::begin(&self.pool).await?;
         let staged = self.stage(&mut tx, &entry).await?;
         tx.commit().await?;
         crate::observe::record_impacts_committed(usize::from(staged));

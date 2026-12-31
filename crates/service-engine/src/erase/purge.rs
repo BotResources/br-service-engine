@@ -126,7 +126,7 @@ async fn purge_streams(
             AccumulatorName::new(stream.accumulator.clone())?,
             KeyBytes::encode(&stream.key)?,
         );
-        let mut tx = pg.begin().await?;
+        let mut tx = crate::transaction::begin(pg).await?;
         guard::hold(&mut tx, std::slice::from_ref(&stream_key)).await?;
         sqlx::query(&format!(
             "INSERT INTO {TABLE_ACCUMULATOR_SEAL} (accumulator, key, high_water, sealed_at, purged_at) \

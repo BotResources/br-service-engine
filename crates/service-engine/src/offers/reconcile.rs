@@ -58,7 +58,7 @@ pub(crate) async fn reconcile<O: Offer>(
 
     let chunk = chunk.max(1);
     for group in puts.chunks(chunk) {
-        let mut tx = pg.begin().await?;
+        let mut tx = crate::transaction::begin(pg).await?;
         if !leader.still_leader(&mut tx, lease).await? {
             let _ = tx.rollback().await;
             return Ok(());
@@ -69,7 +69,7 @@ pub(crate) async fn reconcile<O: Offer>(
         tx.commit().await?;
     }
     for group in retracts.chunks(chunk) {
-        let mut tx = pg.begin().await?;
+        let mut tx = crate::transaction::begin(pg).await?;
         if !leader.still_leader(&mut tx, lease).await? {
             let _ = tx.rollback().await;
             return Ok(());

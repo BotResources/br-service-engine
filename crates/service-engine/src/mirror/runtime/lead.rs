@@ -62,7 +62,7 @@ where
         if keys.is_empty() && advance.is_empty() {
             return Ok(true);
         }
-        let mut tx = self.pool.begin().await?;
+        let mut tx = crate::transaction::begin(&self.pool).await?;
         if let Some(gate) = &self.leader {
             if !lease_open_to(&mut tx, &gate.slot_name, gate.pod.as_str()).await? {
                 let _ = tx.rollback().await;
@@ -122,7 +122,7 @@ where
             return Ok(());
         };
         let now_leader = {
-            let mut tx = self.pool.begin().await?;
+            let mut tx = crate::transaction::begin(&self.pool).await?;
             let held = hold_lease(&mut tx, &gate.slot_name, gate.pod.as_str(), gate.lease).await?;
             if held {
                 tx.commit().await?;

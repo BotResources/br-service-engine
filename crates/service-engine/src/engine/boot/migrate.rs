@@ -73,6 +73,7 @@ pub async fn apply_migration_chain(
     service_migrator.run(owner).await?;
 
     let mut conn = owner.acquire().await.map_err(EngineError::Db)?;
+    conn.close_on_drop();
     crate::relays::outbox::adopt_legacy_outbox(&mut conn).await?;
     drop(conn);
 
@@ -106,7 +107,10 @@ async fn connect_owner(url: &str, timeout: Duration) -> Result<PgPool, EngineErr
     let deadline = Instant::now() + timeout;
     let mut backoff = RETRY_FLOOR;
     loop {
-        match PgPoolOptions::new().max_connections(2).connect(url).await {
+        match crate::db::healing_pool(PgPoolOptions::new().max_connections(2))
+            .connect(url)
+            .await
+        {
             Ok(pool) => return Ok(pool),
             Err(error) => {
                 if Instant::now() >= deadline {

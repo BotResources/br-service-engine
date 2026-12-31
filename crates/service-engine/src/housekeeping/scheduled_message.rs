@@ -1,4 +1,4 @@
-use sqlx::PgPool;
+use sqlx::{PgConnection, PgPool};
 use uuid::Uuid;
 
 use crate::chain::describe;
@@ -63,7 +63,7 @@ async fn fire_one(
     dead_letters: &DeadLetters,
     budget: u32,
 ) -> Result<Step, EngineError> {
-    let mut tx = pool.begin().await?;
+    let mut tx = crate::transaction::begin(pool).await?;
     let Some(row): Option<Row> = sqlx::query_as(&format!(
         "SELECT id, subject, message_id, payload, attempts FROM {TABLE_SCHEDULED_MESSAGE} \
          WHERE at <= now() ORDER BY at, id LIMIT 1 FOR UPDATE SKIP LOCKED"
@@ -133,15 +133,12 @@ async fn fire_one(
     Ok(Step::Retried)
 }
 
-async fn delete(
-    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
-    id: Uuid,
-) -> Result<(), EngineError> {
+async fn delete(conn: &mut PgConnection, id: Uuid) -> Result<(), EngineError> {
     sqlx::query(&format!(
         "DELETE FROM {TABLE_SCHEDULED_MESSAGE} WHERE id = $1"
     ))
     .bind(id)
-    .execute(&mut **tx)
+    .execute(conn)
     .await?;
     Ok(())
 }

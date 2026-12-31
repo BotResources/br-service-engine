@@ -45,7 +45,7 @@ pub(crate) async fn commit_batch(
         .into_iter()
         .collect();
 
-    let mut tx = pg.begin().await?;
+    let mut tx = crate::transaction::begin(pg).await?;
     set_lock_timeout(&mut tx, lock_timeout).await?;
     let held = guard::try_hold(&mut tx, &streams).await?;
     let acquired: BTreeMap<StreamKey, bool> =
