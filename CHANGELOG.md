@@ -32,8 +32,8 @@ Every service on 0.5.1 or earlier is touched: a client that leaves at the wrong 
 - `connect_pool` opens its connections twice at boot: it reads the pool settings from `br-util-postgres`, closes that pool, and connects the checked one with the same settings.
 - The lowest `sqlx` version is 0.8.4 (it was 0.8); a lockfile on 0.8.4 or later does not move.
 - PostgreSQL statistics count one more committed transaction (the statement `SELECT`) at each acquire.
-- One acquire costs a few microseconds more than the ping it replaces (measured: about 5 µs on a local database, about 1 % of a one-statement read at 2 to 5 ms of latency). Gated reads and mutations show no measurable difference.
-- Conformance scenarios `s286` (gated reads cut in their `BEGIN`), `s287` (mutations cut in their `BEGIN` or dropped at any await), `s288` (a service's own cut `BEGIN`, a connection left in a failed transaction), `s289` (heartbeat and cron slot) and `s290` (a renewed `LISTEN`).
+- The check adds no round trip but costs slightly more than the ping it replaces: a one-statement read outside a transaction is about 1 % slower at a few milliseconds of latency. Gated reads and mutations show no measurable difference.
+- Conformance scenarios `s286` (gated reads cut in their `BEGIN`), `s287` (mutations cut in their `BEGIN` or dropped at any await), `s288` (a service's own cut `BEGIN`, a connection left in a failed transaction), `s289` (heartbeat and cron slot) `s290` (a renewed `LISTEN`) and `s291` (idle connections the server closed are replaced: unchanged behaviour, now carried by the check).
 
 ## 0.5.1 - 2026-12-08
 

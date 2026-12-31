@@ -14,9 +14,15 @@ fn sources_that_begin(folder: &Path, found: &mut Vec<PathBuf>) {
             sources_that_begin(&path, found);
         } else if path.extension().is_some_and(|extension| extension == "rs") {
             let text = fs::read_to_string(&path).expect("read a source file");
-            if [".begin()", ".begin_with(", "\"BEGIN"]
-                .iter()
-                .any(|begins| text.contains(begins))
+            if [
+                ".begin()",
+                ".begin_with(",
+                ".try_begin",
+                ".try_acquire(",
+                "\"BEGIN",
+            ]
+            .iter()
+            .any(|begins| text.contains(begins))
             {
                 found.push(path);
             }
